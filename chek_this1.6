@@ -7,6 +7,11 @@ import pygame
 
 # ============================================================
 # PALCHIK — EVT_005: НАЙДИ СЛАДКИЙ РУЛЕТ
+# EVT005 Scene 14: three routes, literal emotion-sprite markers and pre-invasion cutscene
+# EVT005 Scene 14: scenario pause restoration and F2 display-name correction
+# EVT005 Scene 14: sequential mercenary entrance and pre-battle dialogue
+# EVT005 hotfix: independent Scene 12 props and Scene 13 class fallback
+# EVT005 Scene 13: full-size dialogue and two response branches
 # Полная тестовая вступительная сцена.
 # Изменяется исключительно этот файл.
 # ============================================================
@@ -1232,6 +1237,79 @@ def load_kitchen_item_sprites():
             *KITCHEN_ITEM_MAX_SIZE
         )
 
+    return result
+
+
+
+def load_scene12_prop_sprites():
+    """Load real kitchen props from the two repository kitchen atlases.
+
+    Grid definitions are based on the checked source sheets:
+      Kitchen Props Sheet.png:   4 columns x 6 rows, 2352 x 3520
+      Kitchen Props Sheet 2.png: 4 columns x 5 rows, 2576 x 3216
+    """
+    definitions = {
+        "whisk": (KITCHEN_ITEMS_PATH_1, 4, 6, 1, 3, (2352, 3520)),
+        "spatula": (KITCHEN_ITEMS_PATH_1, 4, 6, 3, 3, (2352, 3520)),
+        "rolling_pin": (KITCHEN_ITEMS_PATH_1, 4, 6, 0, 4, (2352, 3520)),
+        "knife": (KITCHEN_ITEMS_PATH_1, 4, 6, 1, 4, (2352, 3520)),
+        "sieve": (KITCHEN_ITEMS_PATH_1, 4, 6, 3, 4, (2352, 3520)),
+        "baking_tray": (KITCHEN_ITEMS_PATH_1, 4, 6, 0, 5, (2352, 3520)),
+        "tongs": (KITCHEN_ITEMS_PATH_2, 4, 5, 2, 1, (2576, 3216)),
+        "ladle": (KITCHEN_ITEMS_PATH_2, 4, 5, 0, 2, (2576, 3216)),
+    }
+    sheet_cache = {}
+    result = {}
+
+    for item_id, spec in definitions.items():
+        path, columns, rows, column, row, expected_size = spec
+        if path not in sheet_cache:
+            sheet = load_image(path)
+            if sheet.get_size() != expected_size:
+                raise ValueError(
+                    "Unexpected kitchen prop sheet size for "
+                    + str(path)
+                    + ": "
+                    + str(sheet.get_size())
+                    + "; expected "
+                    + str(expected_size)
+                )
+            sheet_cache[path] = sheet
+        sheet = sheet_cache[path]
+
+        x1 = round(column * sheet.get_width() / columns)
+        x2 = round((column + 1) * sheet.get_width() / columns)
+        y1 = round(row * sheet.get_height() / rows)
+        y2 = round((row + 1) * sheet.get_height() / rows)
+        cell = sheet.subsurface(
+            pygame.Rect(x1, y1, x2 - x1, y2 - y1)
+        ).copy()
+
+        # Some repository sheets store black instead of alpha in the empty
+        # cell background. Convert only a uniform black-corner background.
+        corners = (
+            cell.get_at((0, 0)),
+            cell.get_at((cell.get_width() - 1, 0)),
+            cell.get_at((0, cell.get_height() - 1)),
+            cell.get_at((cell.get_width() - 1, cell.get_height() - 1)),
+        )
+        if all(
+            color.a >= 250 and max(color.r, color.g, color.b) <= 8
+            for color in corners
+        ):
+            cell.set_colorkey((0, 0, 0))
+            transparent = pygame.Surface(cell.get_size(), pygame.SRCALPHA)
+            transparent.blit(cell, (0, 0))
+            cell = transparent
+
+        bounds = cell.get_bounding_rect()
+        if bounds.width <= 0 or bounds.height <= 0:
+            raise ValueError("Empty prop sprite cell: " + item_id)
+        sprite = cell.subsurface(bounds).copy()
+        result[item_id] = fit_image(sprite, 38, 38)
+
+    if len(result) != 8:
+        raise RuntimeError("Scene 12 expected 8 prop sprites; loaded " + str(len(result)))
     return result
 
 
@@ -2872,6 +2950,7 @@ def main():
     room = load_room()
     kitchen_room = load_kitchen_room()
     kitchen_item_sprites = load_kitchen_item_sprites()
+    scene12_prop_sprites = load_scene12_prop_sprites()
     emotions = load_dinara()
     class_images = load_class_images()
     goblin_base_image = load_goblin_base()
@@ -3074,6 +3153,44 @@ def main():
     kitchen_dialogue_elapsed = 0.0
     kitchen_dialogue_next_action = None
 
+    # Scene 13 state: full-body sprites and typed dialogue progression.
+    scene13_lines = []
+    scene13_index = 0
+    scene13_elapsed = 0.0
+    scene13_phase = "opening"
+    scene13_choice_index = 0
+    scene13_player_full_image = None
+    scene13_dinara_emotion = "Счастье"
+    scene13_last_line = None
+    scene13_completed = False
+    # Scene 14 — narrative event queue. Emotion events name the exact Sweety sprite file.
+    scene14_events = []
+    scene14_event_index = 0
+    scene14_current_line = None
+    scene14_elapsed = 0.0
+    scene14_pause_remaining = 0.0
+    scene14_fade_elapsed = 0.0
+    scene14_fade_duration = 0.0
+    scene14_fade_mode = None
+    scene14_screen_black_alpha = 0
+    scene14_dinara_emotion_key = "base"
+    scene14_dinara_image = emotions.get("base", neutral)
+    scene14_player_full_image = None
+    scene14_player_name = ""
+    scene14_choice_index = 0
+    scene14_wise_count = 0
+    scene14_wise_removed = False
+    scene14_timer_remaining = 0.0
+    scene14_branch = None
+    scene14_class_name = ""
+    scene14_weapon_phrase = "своё оружие"
+    scene14_completed = False
+    scene14_enemy_image = None
+    scene14_boss_image = None
+    scene14_enemy_count = 0
+    scene14_enemy_spawn_index = -1
+    scene14_enemy_spawn_elapsed = 0.0
+    scene14_enemy_spawn_duration = 0.72
     running = True
 
     # --------------------------------------------------------
@@ -3166,6 +3283,10 @@ def main():
         kitchen_dialogue_index = 0
         kitchen_dialogue_elapsed = 0.0
         kitchen_dialogue_next_action = None
+        if next_action == "scene12_check_completion":
+            if not scene12_update_completion():
+                stage = "kitchen_scene"
+            return
 
         if next_action == "next_request":
             begin_kitchen_next_request_dialogue()
@@ -3476,7 +3597,38 @@ def main():
         "carried": None,
         "delivered": 0,
         "exit_approach": (120.0, 445.0),
+        "broom": {"x": 270.0, "y": 486.0, "status": "ground"},
+        "broom_home": (270.0, 405.0),
+        "broom_picked": False,
+        "debris": [],
+        "cleaned": 0,
+        "sweep_target": None,
+        "sweep_started_ms": 0,
+        "complete": False,
+        "broom_returned": False,
+        "props": [],
+        "arranged": 0,
+        "placement_carried": None,
+        "started": {"any": False, "bodies": False, "sweep": False, "arrange": False},
     }
+
+    # EVT005 Scene 12 Phase 2: broom, sweeping and return.
+    scene12_asset_root = Path(__file__).resolve().parents[1] / "assets" / "evt005_scene12_cleanup"
+    scene12_sprite_cache = {}
+
+    def scene12_sprite(relative_path):
+        cached = scene12_sprite_cache.get(relative_path)
+        if cached is not None:
+            return cached
+        asset_path = scene12_asset_root / relative_path
+        if not asset_path.is_file():
+            return None
+        try:
+            loaded = pygame.image.load(str(asset_path)).convert_alpha()
+        except (pygame.error, OSError):
+            return None
+        scene12_sprite_cache[relative_path] = loaded
+        return loaded
 
     def finish_battle(result):
         nonlocal stage, battle_phase, battle_message, battle_selected_command
@@ -3849,11 +4001,9 @@ def main():
             fast_travel_restore_state = None
             fast_travel_active = False
 
-        # Test/fast-travel battles return to the kitchen without starting story cleanup.
+        # F2 is a shortcut into the same encounter, not a bypass of Scene 12.
         if was_fast_travel:
-            stage = "kitchen_scene"
-            print("[EVT005] Test battle won; returned to free kitchen movement.")
-            return
+            print("[EVT005] F2 battle completed; continuing through Scene 12.")
 
         # The two defeated goblins become persistent kitchen-world objects.
         cleanup_state["active"] = True
@@ -3875,28 +4025,99 @@ def main():
         ]
         cleanup_state["carried"] = None
         cleanup_state["delivered"] = 0
+        cleanup_state["broom"] = {"x": 270.0, "y": 486.0, "status": "carried"}
+        cleanup_state["broom_picked"] = True
+        cleanup_state["broom_returned"] = False
+        cleanup_state["started"] = {"any": False, "bodies": False, "sweep": False, "arrange": False}
+        cleanup_state["placement_carried"] = None
+        cleanup_state["arranged"] = 0
+        cleanup_state["props"] = []
+        cleanup_state["debris"] = [
+            {"id": "eggshells", "kind": "eggshells", "x": 330.0, "y": 492.0, "status": "dirty"},
+            {"id": "flour", "kind": "flour", "x": 455.0, "y": 474.0, "status": "dirty"},
+            {"id": "crumbs", "kind": "crumbs", "x": 575.0, "y": 505.0, "status": "dirty"},
+            {"id": "mud", "kind": "mud", "x": 705.0, "y": 480.0, "status": "dirty"},
+            {"id": "blood", "kind": "blood", "x": 805.0, "y": 500.0, "status": "dirty"},
+        ]
+        cleanup_state["cleaned"] = 0
+        cleanup_state["sweep_target"] = None
+        cleanup_state["sweep_started_ms"] = 0
+        cleanup_state["complete"] = False
 
-        # Scene 12 opening: continue the supplied scenario without pretending
-        # that the broom/sweeping/furniture mechanics are installed yet.
+        # Scene 12 uses genuine cookware/utensil props from the two GitHub kitchen atlases.
+        # The general ingredient layout remains unchanged for earlier recipe interactions.
+        scene12_prop_specs = (
+            ("whisk", "Венчик", "props1", (410.0, 266.0), (205.0, 320.0)),
+            ("spatula", "Лопатка", "props1", (475.0, 266.0), (300.0, 352.0)),
+            ("rolling_pin", "Скалка", "props1", (540.0, 266.0), (395.0, 320.0)),
+            ("knife", "Нож", "props1", (605.0, 266.0), (490.0, 352.0)),
+            ("sieve", "Сито", "props1", (670.0, 266.0), (585.0, 320.0)),
+            ("baking_tray", "Противень", "props1", (780.0, 194.0), (680.0, 352.0)),
+            ("tongs", "Щипцы", "props2", (845.0, 194.0), (775.0, 320.0)),
+            ("ladle", "Половник", "props2", (910.0, 194.0), (855.0, 352.0)),
+        )
+        scene12_prop_descriptions = {
+            "whisk": "Венчик для приготовления теста.",
+            "spatula": "Кухонная лопатка.",
+            "rolling_pin": "Скалка для раскатывания теста.",
+            "knife": "Кухонный нож.",
+            "sieve": "Сито для муки.",
+            "baking_tray": "Противень для выпечки.",
+            "tongs": "Кухонные щипцы.",
+            "ladle": "Половник для приготовления еды.",
+        }
+
+        # Scene 12 props are independent world objects. Never borrow or overwrite recipe slots.
+        for scene12_prop_index, scene12_spec in enumerate(scene12_prop_specs):
+            scene12_prop_id, scene12_prop_name, scene12_sheet_key, scene12_home, scene12_scatter = scene12_spec
+            scene12_image = scene12_prop_sprites[scene12_prop_id]
+            scene12_world_item = next((item for item in kitchen_items if item.get("id") == scene12_prop_id), None)
+            if scene12_world_item is None:
+                scene12_world_item = {
+                    "id": scene12_prop_id,
+                    "name": scene12_prop_name,
+                    "description": scene12_prop_descriptions[scene12_prop_id],
+                    "image": scene12_image,
+                    "position": scene12_scatter,
+                    "approach": (float(scene12_scatter[0]), KITCHEN_ITEM_APPROACH_Y),
+                    "rect": scene12_image.get_rect(center=scene12_scatter),
+                }
+                kitchen_items.append(scene12_world_item)
+            else:
+                scene12_world_item.update({
+                    "name": scene12_prop_name,
+                    "description": scene12_prop_descriptions[scene12_prop_id],
+                    "image": scene12_image,
+                    "position": scene12_scatter,
+                    "approach": (float(scene12_scatter[0]), KITCHEN_ITEM_APPROACH_Y),
+                    "rect": scene12_image.get_rect(center=scene12_scatter),
+                })
+            cleanup_state["props"].append({
+                "id": scene12_prop_id,
+                "name": scene12_prop_name,
+                "world_item": scene12_world_item,
+                "target": tuple(scene12_home),
+                "status": "scattered",
+            })
+        if len(cleanup_state["props"]) != len(scene12_prop_specs):
+            raise RuntimeError("Scene 12 prop setup failed: expected " + str(len(scene12_prop_specs)) + ", found " + str(len(cleanup_state["props"])))
+
+        # Scene 12 opening — supplied scenario, including the broom hand-off.
         kitchen_dialogue_lines = [
             {"speaker": "Динара", "text": "Вечно одни проблемы от этих гоблинов..."},
             {"speaker": "Динара", "text": "Ты только посмотри, какой беспорядок..."},
-            {
-                "speaker": "Рассказчик",
-                "text": "И действительно нападение гоблинов оставило после себя значительный беспорядок.",
-            },
-            {
-                "speaker": "Рассказчик",
-                "text": "И вам, и только вам придётся с этим разбираться.",
-            },
-            {
-                "speaker": "Динара",
-                "text": "Для начала вынеси тела этих негодяев на улицу.",
-            },
-            {
-                "speaker": player_name or "Игрок",
-                "text": "Мне даже нечего сказать, если честно.",
-            },
+            {"speaker": "Рассказчик", "text": "И действительно нападение гоблинов оставило после себя значительный беспорядок."},
+            {"speaker": "Рассказчик", "text": "И вам, и только вам придётся с этим разбираться."},
+            {"speaker": "Динара", "text": "Вот, возьми!"},
+            {"speaker": "Динара", "text": "Подмети тут всё, и вытащи тушки этих негодяев на улицу."},
+            {"speaker": "Динара", "text": "Если моя кухня пропахнет немытыми гоблинами, я себе этого не прощу."},
+            {"speaker": player_name or "Игрок", "text": "..."},
+            {"speaker": player_name or "Игрок", "text": "Мне даже нечего сказать если честно."},
+            {"speaker": "Динара", "text": "В любом случае, метла уже у тебя и что делать ты знаешь."},
+            {"speaker": player_name or "Игрок", "text": "..."},
+            {"speaker": "Динара", "text": "Я пока что займусь тестом.."},
+            {"speaker": "Рассказчик", "text": "Пожав плечами, вы решили приступить к уборке."},
+            {"speaker": "Рассказчик", "text": "Порядок сам себя не наведёт, а безвольные тушки гоблинов сами собой не окажутся на улице."},
         ]
         kitchen_dialogue_index = 0
         kitchen_dialogue_elapsed = 0.0
@@ -4408,6 +4629,28 @@ def main():
                 battle_message_timer = 1.2
         if battle_engine.result:
             finish_battle(battle_engine.result)
+    def scene12_update_completion():
+        nonlocal kitchen_notice, kitchen_notice_timer
+
+        if not cleanup_state["active"] or cleanup_state["complete"]:
+            return cleanup_state["complete"]
+
+        bodies_done = cleanup_state["delivered"] >= len(cleanup_state["corpses"])
+        placement_done = cleanup_state["arranged"] >= len(cleanup_state["props"])
+        sweeping_done = (
+            cleanup_state["cleaned"] >= len(cleanup_state["debris"])
+            and cleanup_state["broom_returned"]
+        )
+        if not (bodies_done and placement_done and sweeping_done):
+            return False
+
+        cleanup_state["complete"] = True
+        kitchen_notice = "Все три дела выполнены. Кухня приведена в порядок."
+        kitchen_notice_timer = 5.0
+        print("[EVT005] Scene 12 completed: bodies, placement and sweeping are done.")
+        begin_scene13()
+        return True
+
     # --------------------------------------------------------
     # Сценарий кухни: запросы и реакции Динары
     # --------------------------------------------------------
@@ -4951,6 +5194,688 @@ def main():
     # Общий обработчик продолжения
     # --------------------------------------------------------
 
+    def begin_scene13():
+        nonlocal stage
+        nonlocal scene13_lines, scene13_index, scene13_elapsed
+        nonlocal scene13_phase, scene13_choice_index
+        nonlocal scene13_player_full_image, scene13_dinara_emotion
+        nonlocal scene13_last_line, scene13_completed
+
+        scene13_class_data = selected_class_data
+        if not isinstance(scene13_class_data, dict) or not scene13_class_data.get("file"):
+            scene13_class_data = None
+            if isinstance(selected_class, str):
+                scene13_class_name = selected_class.strip().casefold()
+                scene13_class_data = next((entry for entry in CLASSES if entry.get("name", "").casefold() == scene13_class_name), None)
+            else:
+                try:
+                    scene13_class_index = int(selected_class)
+                except (TypeError, ValueError):
+                    scene13_class_index = -1
+                if 0 <= scene13_class_index < len(CLASSES):
+                    scene13_class_data = CLASSES[scene13_class_index]
+            if not isinstance(scene13_class_data, dict) or not scene13_class_data.get("file"):
+                raise RuntimeError("Scene 13 cannot resolve the selected class. selected_class=" + repr(selected_class))
+            print("[EVT005] Scene 13 class fallback used:", scene13_class_data.get("name", "unknown"))
+
+        player_asset = CHAR_DIR / scene13_class_data["file"]
+        full_player = crop_transparent_bounds(load_image(player_asset))
+        scene13_player_full_image = fit_image(full_player, 350, 470)
+
+        display_name = player_name.strip() or "Игрок"
+        scene13_lines = [
+            {"speaker": "Рассказчик", "text": "Вы потрудились на славу.", "emotion": "Счастье"},
+            {"speaker": "Рассказчик", "text": "Кухня наконец была убрана.", "emotion": "Счастье"},
+            {"speaker": "Рассказчик", "text": "Гоблины зализывают раны в яме, где вы их бросили.", "emotion": "Счастье"},
+            {"speaker": "Рассказчик", "text": "А сладкому рулету теперь ничего не угрожает.", "emotion": "Счастье"},
+            {"speaker": "Рассказчик", "text": "Довольные собой, вы смотрите на Динару.", "emotion": "Счастье"},
+            {"speaker": "Динара", "text": f"Знаешь, {display_name}, ты молодец", "emotion": "Счастье"},
+            {"speaker": "Динара", "text": "Честно, даже подумать не могла, что ты так быстро справишься!", "emotion": "Счастье"},
+        ]
+        scene13_index = 0
+        scene13_elapsed = 0.0
+        scene13_phase = "opening"
+        scene13_choice_index = 0
+        scene13_dinara_emotion = "Счастье"
+        scene13_last_line = None
+        scene13_completed = False
+        stage = "scene13_dialogue"
+        print("[EVT005] Scene 13 started with full-size player and Dinara sprites.")
+
+    def begin_scene13_branch(choice_index):
+        nonlocal stage
+        nonlocal scene13_lines, scene13_index, scene13_elapsed
+        nonlocal scene13_phase, scene13_dinara_emotion
+        nonlocal scene13_choice_index, scene13_last_line
+
+        scene13_choice_index = int(choice_index)
+        scene13_index = 0
+        scene13_elapsed = 0.0
+        scene13_phase = "branch"
+
+        if scene13_choice_index == 0:
+            scene13_dinara_emotion = "Счастье"
+            scene13_lines = [
+                {"speaker": player_name or "Игрок", "text": "Ну..", "emotion": "Счастье"},
+                {"speaker": player_name or "Игрок", "text": "Это было слишком просто", "emotion": "Счастье"},
+                {"speaker": "Рассказчик", "text": "Вы как могли кокетливо подмигнули Динаре.", "emotion": "Очень довольна"},
+                {"speaker": "Рассказчик", "text": "Вы очень довольны собой.", "emotion": "Очень довольна"},
+                {"speaker": "Динара", "text": "Ни сколечко в этом не сомневаюсь", "emotion": "Очень довольна"},
+                {"speaker": "Рассказчик", "text": "Вы улыбнулись девушке в ответ.", "emotion": "Счастье"},
+                {"speaker": "Рассказчик", "text": "Но что-то не давало вам покоя..", "emotion": "Счастье"},
+                {"speaker": "Рассказчик", "text": "Вы погрузились в собственные мысли, дабы разыскать там ответ.", "emotion": "Счастье"},
+            ]
+        else:
+            scene13_dinara_emotion = "Счастье"
+            scene13_lines = [
+                {"speaker": "Рассказчик", "text": "Вы приняли горделивую позу.", "emotion": "Счастье"},
+                {"speaker": player_name or "Игрок", "text": "Ха-ха!", "emotion": "Счастье"},
+                {"speaker": player_name or "Игрок", "text": "Расплюнуть!", "emotion": "Счастье"},
+                {"speaker": player_name or "Игрок", "text": "Можно было придумать что-то более сложное.", "emotion": "Счастье"},
+                {"speaker": "Рассказчик", "text": "Вы очень гордитесь собой.", "emotion": "Счастье"},
+                {"speaker": "Рассказчик", "text": "Гоблины и уборка, казались для вас слишком простыми задачами.", "emotion": "Счастье"},
+                {"speaker": "Рассказчик", "text": "По крайней мере, сейчас всё уже позади.", "emotion": "Счастье"},
+                {"speaker": "Рассказчик", "text": "И вам очень не терпелось продолжить готовку.", "emotion": "Счастье"},
+                {"speaker": "Динара", "text": "Ага-ага!", "emotion": "Счастье"},
+                {"speaker": "Динара", "text": "Смотри не зазнайся!", "emotion": "Счастье"},
+                {"speaker": "Рассказчик", "text": "Вас довольно быстро спустили с небес на землю.", "emotion": "Счастье"},
+                {"speaker": "Рассказчик", "text": "Немного расстроившись, вы погрузились в собственные мысли.", "emotion": "Счастье"},
+            ]
+
+        stage = "scene13_dialogue"
+        print("[EVT005] Scene 13 response branch selected:", scene13_choice_index + 1)
+
+    def advance_scene13():
+        nonlocal stage
+        nonlocal scene13_index, scene13_elapsed
+        nonlocal scene13_phase, scene13_last_line, scene13_dinara_emotion
+
+        if not scene13_lines:
+            return
+
+        if scene13_phase not in ("opening", "branch"):
+            return
+
+        line = scene13_lines[scene13_index]
+        if visible_character_count(line["text"], scene13_elapsed) < len(line["text"]):
+            scene13_elapsed = text_duration(line["text"]) + 1.0
+            return
+
+        scene13_index += 1
+        scene13_elapsed = 0.0
+
+        if scene13_index < len(scene13_lines):
+            next_line = scene13_lines[scene13_index]
+            if next_line.get("emotion"):
+                scene13_dinara_emotion = next_line["emotion"]
+            return
+
+        if scene13_phase == "opening":
+            scene13_phase = "choice"
+            stage = "scene13_choice"
+            scene13_choice_index = 0
+        else:
+            scene13_last_line = scene13_lines[-1]
+            scene13_elapsed = text_duration(scene13_last_line["text"]) + 1.0
+            scene13_phase = "end"
+            stage = "scene13_end"
+
+    def scene14_say(speaker, text):
+        resolved_name = scene14_player_name or player_name or "Игрок"
+        text = str(text).replace("(игрок)", resolved_name).replace("(герой)", resolved_name)
+        if speaker in ("Игрок", "player"):
+            speaker = resolved_name
+        return {"kind": "line", "speaker": speaker, "text": text}
+
+    def scene14_emotion(sprite_name):
+        return {"kind": "emotion", "name": str(sprite_name).strip()}
+
+    def scene14_pause(seconds=0.9):
+        return {"kind": "pause", "seconds": float(seconds)}
+
+    def scene14_fade(mode, seconds=0.85):
+        return {"kind": "fade", "mode": mode, "seconds": float(seconds)}
+
+    def scene14_choice_event():
+        return {"kind": "choice"}
+
+    def scene14_timer_event(seconds=3600.0):
+        return {"kind": "wise_timer", "seconds": float(seconds)}
+
+    def scene14_load_emotion(sprite_name):
+        nonlocal scene14_dinara_emotion_key, scene14_dinara_image
+        requested = str(sprite_name).strip()
+        matches = [
+            path for path in SWEETY_DIR.iterdir()
+            if path.is_file()
+            and path.suffix.casefold() == ".png"
+            and path.stem.casefold() == requested.casefold()
+        ]
+        if len(matches) != 1:
+            raise RuntimeError(
+                "Scene 14 emotion marker 'эмоция " + requested
+                + "' must resolve to exactly one Sweety PNG; found " + str(len(matches))
+            )
+        path = matches[0]
+        cache_key = path.stem
+        image = emotions.get(cache_key)
+        if image is None:
+            raw = crop_transparent_bounds(load_image(path))
+            new_width = max(1, round(raw.get_width() * SPRITE_HEIGHT / raw.get_height()))
+            image = pygame.transform.smoothscale(raw, (new_width, SPRITE_HEIGHT))
+            emotions[cache_key] = image
+        scene14_dinara_emotion_key = cache_key
+        scene14_dinara_image = image
+
+    def scene14_set_events(events):
+        nonlocal scene14_events, scene14_event_index, scene14_current_line
+        nonlocal scene14_elapsed, stage
+        scene14_events = list(events)
+        scene14_event_index = 0
+        scene14_current_line = None
+        scene14_elapsed = 0.0
+        scene14_enter_next_event()
+
+    def scene14_enter_next_event():
+        nonlocal scene14_event_index, scene14_current_line
+        nonlocal scene14_pause_remaining, scene14_fade_elapsed
+        nonlocal scene14_fade_duration, scene14_fade_mode
+        nonlocal scene14_screen_black_alpha, scene14_timer_remaining, stage
+        nonlocal scene14_choice_index, scene14_completed
+        nonlocal scene14_enemy_count, scene14_enemy_spawn_index
+        nonlocal scene14_enemy_spawn_elapsed, scene14_enemy_spawn_duration
+
+        while scene14_event_index < len(scene14_events):
+            event = scene14_events[scene14_event_index]
+            kind = event.get("kind")
+            if kind == "emotion":
+                # Literal scenario syntax: 'эмоция (sprite filename stem)'.
+                scene14_load_emotion(event.get("name", ""))
+                scene14_event_index += 1
+                continue
+            if kind == "choice":
+                scene14_current_line = None
+                scene14_choice_index = 0
+                stage = "scene14_choice"
+                return
+            if kind == "pause":
+                # Keep the preceding completed line visible during the authored pause.
+                scene14_pause_remaining = max(0.0, float(event.get("seconds", 0.9)))
+                stage = "scene14_pause"
+                return
+            if kind == "fade":
+                scene14_current_line = None
+                scene14_fade_mode = event.get("mode", "close")
+                scene14_fade_duration = max(0.05, float(event.get("seconds", 0.85)))
+                scene14_fade_elapsed = 0.0
+                if scene14_fade_mode == "close":
+                    scene14_screen_black_alpha = 0
+                elif scene14_fade_mode == "open":
+                    scene14_screen_black_alpha = 255
+                stage = "scene14_fade"
+                return
+            if kind == "wise_timer":
+                scene14_current_line = None
+                scene14_timer_remaining = max(1.0, float(event.get("seconds", 3600.0)))
+                stage = "scene14_wise_timer"
+                return
+            if kind == "enemy_spawn":
+                scene14_enemy_spawn_index = int(event.get("index", -1))
+                if scene14_enemy_spawn_index not in (0, 1, 2, 3):
+                    raise RuntimeError("Scene 14 enemy spawn index must be 0..3.")
+                scene14_enemy_count = max(scene14_enemy_count, scene14_enemy_spawn_index + 1)
+                scene14_enemy_spawn_elapsed = 0.0
+                scene14_enemy_spawn_duration = max(0.35, float(event.get("seconds", 0.72)))
+                stage = "scene14_enemy_spawn"
+                return
+            if kind == "line":
+                scene14_current_line = event
+                scene14_elapsed = 0.0
+                stage = "scene14_dialogue"
+                return
+            if kind == "end":
+                stage = "scene14_invasion_ready"
+                scene14_completed = True
+                print("[EVT005] Scene 14 completed; Scene 15 barbarian encounter is next.")
+                return
+            raise RuntimeError("Unknown Scene 14 event kind: " + repr(kind))
+
+        scene14_current_line = None
+        stage = "scene14_invasion_ready"
+        scene14_completed = True
+        print("[EVT005] Scene 14 completed; Scene 15 barbarian encounter is next.")
+
+    def scene14_spawn_enemy(index, seconds=0.72):
+        return {"kind": "enemy_spawn", "index": int(index), "seconds": float(seconds)}
+
+    def scene14_prepare_enemy_visuals():
+        nonlocal scene14_enemy_image, scene14_boss_image
+        nonlocal scene14_enemy_count, scene14_enemy_spawn_index
+        enemy_path = CHAR_DIR / "Mercenary Base.png"
+        if not enemy_path.is_file():
+            raise FileNotFoundError("Не найден временный спрайт противников: " + str(enemy_path))
+        enemy_source = crop_transparent_bounds(load_image(enemy_path))
+        scene14_enemy_image = fit_image(enemy_source, 112, 158)
+        # Temporary leader uses the same artwork, enlarged by approximately 40%.
+        scene14_boss_image = fit_image(enemy_source, 157, 221)
+        scene14_enemy_count = 0
+        scene14_enemy_spawn_index = -1
+
+    def scene14_draw_enemy_lineup(surface):
+        # Keep the selected-class hero and Dinara at their full-size Scene 14 scale.
+        if scene14_player_full_image is not None:
+            draw_character(surface, scene14_player_full_image, 135, 250)
+        if scene14_dinara_image is not None:
+            draw_character(surface, scene14_dinara_image, 380, 250)
+
+        target_x = (560, 660, 760, 875)
+        for enemy_index in range(scene14_enemy_count):
+            sprite = scene14_boss_image if enemy_index == 3 else scene14_enemy_image
+            if sprite is None:
+                continue
+            rect = sprite.get_rect(midbottom=(target_x[enemy_index], 360))
+            surface.blit(sprite, rect)
+
+    def begin_scene14():
+        nonlocal stage, scene14_player_full_image, scene14_player_name
+        nonlocal scene14_dinara_image, scene14_dinara_emotion_key
+        nonlocal scene14_wise_count, scene14_wise_removed, scene14_branch
+        nonlocal scene14_class_name, scene14_weapon_phrase
+        nonlocal scene14_completed, scene14_screen_black_alpha
+
+        if scene13_player_full_image is None:
+            raise RuntimeError("Scene 14 requires the full-size selected-class sprite from Scene 13.")
+        scene14_player_full_image = scene13_player_full_image
+        scene14_class_data = selected_class_data
+        if not isinstance(scene14_class_data, dict) or not scene14_class_data.get("name"):
+            if isinstance(selected_class, str):
+                scene14_class_name = selected_class.strip().casefold()
+                scene14_class_data = next((entry for entry in CLASSES if entry.get("name", "").casefold() == scene14_class_name), None)
+            else:
+                try:
+                    scene14_class_index = int(selected_class)
+                except (TypeError, ValueError):
+                    scene14_class_index = -1
+                scene14_class_data = CLASSES[scene14_class_index] if 0 <= scene14_class_index < len(CLASSES) else None
+        scene14_class_name = scene14_class_data.get("name", "").strip().upper() if isinstance(scene14_class_data, dict) else ""
+        scene14_weapon_phrase = {
+            "ПАЛАДИН": "свой молот",
+            "МАГ": "свой посох",
+            "ПЛУТ": "свои клинки",
+            "ВОИН": "свой меч",
+        }.get(scene14_class_name, "своё оружие")
+        if player_name and player_name.strip():
+            scene14_player_name = player_name.strip()
+        else:
+            scene14_is_fast_route = False
+            try:
+                scene14_is_fast_route = bool(fast_travel_active)
+            except NameError:
+                scene14_is_fast_route = False
+            scene14_player_name = "Тапок" if scene14_is_fast_route else "Игрок"
+        scene14_wise_count = 0
+        scene14_wise_removed = False
+        scene14_branch = None
+        scene14_completed = False
+        scene14_screen_black_alpha = 0
+        scene14_load_emotion("base")
+
+        events = [
+            scene14_say("Рассказчик", "Сладкий рулет.."),
+            scene14_say("Рассказчик", "Воистинну изысканое лакомство достойное стола ярлов."),
+            scene14_say("Рассказчик", "Достойны ли вы того, что бы лицезреть его приготовление?"),
+            scene14_say("Рассказчик", "В конце концов, вы обычный смертный, самоназванный искатель приключений.."),
+            scene14_say("Рассказчик", "Ваш взгляд невольно задержался на Динаре."),
+            scene14_say("Рассказчик", "Нет. Тут явно было что-то не так..."),
+            scene14_emotion("base"),
+            scene14_say("Динара", "И чего это ты так уставился ?"),
+            scene14_say("Динара", "Тоже что-ли вдруг захотел украсть рулет?"),
+            scene14_say("Игрок", "Ох.."),
+            scene14_say("Игрок", "С чего бы это?"),
+            scene14_say("Игрок", "Даже в мыслях небыло..."),
+            scene14_say("Динара", "М?..."),
+            scene14_say("Динара", "Вот как"),
+            scene14_emotion("Счастье"),
+            scene14_say("Динара", "Смотри у меня."),
+            scene14_say("Динара", "Если ты всё таки решил стащить мой сладкий рулет"),
+            scene14_say("Динара", "Жить тебе будет не долго!"),
+            scene14_say("Рассказчик", "Вы немного замешкались."),
+            scene14_say("Игрок", "Я.."),
+            scene14_pause(1.0),
+            scene14_say("Игрок", "Динара, на самом деле"),
+            scene14_say("Игрок", "Мне хотелось бы признаться тебе кое в чём."),
+            scene14_emotion("вопрос"),
+            scene14_say("Динара", "Да?"),
+            scene14_say("Динара", "И в чём это?"),
+            scene14_say("Рассказчик", "Кажется всё начало вставать на свои места."),
+            scene14_say("Рассказчик", "Вы робко улыбнулись."),
+            scene14_say("Рассказчик", "За столь короткое время Вы успели привязаться к этому дому,"),
+            scene14_say("Рассказчик", "К хозяйке и.. Как это ни странно — к сладкому рулету."),
+            scene14_say("Рассказчик", "Хоть последний даже ещё не был готов."),
+            scene14_say("Рассказчик", "Вам словно вскружило голову, неизвестные чары завладели вашим разумом..."),
+            scene14_say("Рассказчик", "Порождая в вашей голове лишь один вопрос:"),
+            scene14_say("Рассказчик", "Кто, или... Что было объектом ваших симпатий?"),
+            scene14_choice_event(),
+        ]
+        scene14_set_events(events)
+        print("[EVT005] Scene 14 started; full-size class sprite and literal Dinara emotion files enabled.")
+
+    def scene14_start_wise_sequence(second_time):
+        first = [
+            scene14_say("Рассказчик", "Да, это очень смешно."),
+            scene14_say("Рассказчик", "Над этой шуткой, смеялись уже тысячи лет назад."),
+            scene14_say("Рассказчик", "И вы, как это ни странно, решили последовать их примеру."),
+            scene14_say("Рассказчик", "Можете гордиться собой."),
+            scene14_say("Рассказчик", "Вы превосходны."),
+            scene14_say("Рассказчик", "Тем не менее, вам всё ещё предстоит сделать выбор..."),
+            scene14_say("Рассказчик", "Ну кто, кто же в действительности достоин вашего сердца?"),
+            scene14_choice_event(),
+        ]
+        second = [
+            scene14_say("Рассказчик", "Вас всё ещё забавляла эта шутка."),
+            scene14_say("Рассказчик", "Казалось, вы могли бы наслаждаться ей часами.."),
+            scene14_say("Рассказчик", "Непревзойдённая классика.."),
+            scene14_say("Рассказчик", "Что ж, насладитесь вашим выбором"),
+            scene14_say("Рассказчик", "Ближайший час вам предстоит этим заниматься."),
+            scene14_say("Рассказчик", "Наслаждайтесь."),
+            scene14_say("Игрок", "Что я наделал.."),
+            scene14_timer_event(3600.0),
+            scene14_say("Рассказчик", "Вы вдоволь насладились шуткой."),
+            scene14_say("Рассказчик", "Теперь вам предстояло сделать более осознанный выбор."),
+            scene14_choice_event(),
+        ]
+        scene14_set_events(second if second_time else first)
+
+    def begin_scene14_branch(choice_index):
+        nonlocal scene14_branch
+        scene14_branch = ("RR", "SR", "PG")[int(choice_index)]
+        p = scene14_player_name or player_name or "Игрок"
+        if scene14_branch == "RR":
+            events = [
+                scene14_say("Рассказчик", "Немного поразмыслив, вы сделали свой выбор."),
+                scene14_say("Рассказчик", "Всё ваше естество трепетало только от одной мысли.."),
+                scene14_say("Рассказчик", "Динара.."),
+                scene14_say("Рассказчик", "Буквально ещё вчера вы были никем друг для друга"),
+                scene14_say("Рассказчик", "А сейчас.."),
+                scene14_emotion("вопрос"),
+                scene14_say("Динара", "Эй ты в порядке?"),
+                scene14_pause(0.8),
+                scene14_say("Динара", "Ау..?"),
+                scene14_say("Рассказчик", "Наконец, вы собрали всю свою волю в кулак."),
+                scene14_say("Рассказчик", "Пора признаться ей в своих чувствах!"),
+                scene14_say("Игрок", "Всё в порядке"),
+                scene14_say("Игрок", "Просто.."),
+                scene14_pause(0.8),
+                scene14_say("Игрок", "Ты мне нравишься!"),
+                scene14_say("Рассказчик", "Смущённый, вы опустили взгляд на пол."),
+                scene14_fade("close", 0.9),
+                scene14_pause(1.1),
+                scene14_say("Динара", "Вот значит как.."),
+                scene14_say("Динара", "Знаешь, " + p),
+                scene14_say("Динара", "Хоть ты и.. своеобразный"),
+                scene14_say("Динара", "Но ты мне тоже нравишься."),
+                scene14_say("Рассказчик", "Вы подняли свой взгляд."),
+                scene14_fade("open", 0.9),
+                scene14_say("Рассказчик", "Девушка смотрела вам в лицо"),
+                scene14_say("Рассказчик", "Не скрывая своей улыбки."),
+                scene14_say("Рассказчик", "Если бы ваше сердце можно было бы назвать крепостью"),
+                scene14_say("Рассказчик", "То оно храбро пало под натиском только одного её взгляда.."),
+                scene14_say("Рассказчик", "Вы почувствовали, как Динара осторожно взяла вас за руки."),
+                scene14_say("Динара", "Пойдём, " + p),
+                scene14_pause(0.8),
+                scene14_say("Динара", "Мы можем узнать друг друга лучше"),
+                scene14_say("Динара", "Пока готовим сладкий рулет!"),
+                scene14_say("Рассказчик", "Вы согласно кивнули и послушно последовали за девушкой."),
+                scene14_say("Рассказчик", "Вашему счастью не было предела!"),
+                scene14_say("Рассказчик", "Вы встали рядом с девушкой и принялись с трепетом в сердце наблюдать."),
+                scene14_pause(1.0),
+                scene14_say("Рассказчик", "Ох.. Как же она умело управляется с этим тестом!"),
+            ]
+        elif scene14_branch == "SR":
+            events = [
+                scene14_say("Рассказчик", "На самом деле выбор был очевиден."),
+                scene14_say("Рассказчик", "Всё ваше естество трепетало только от одной мысли.."),
+                scene14_say("Рассказчик", "Сладкий рулет.."),
+                scene14_say("Рассказчик", "Ещё вчера, этот шедевр кулинарии не имел ни малейшего значения для вас"),
+                scene14_say("Рассказчик", "А уже сегодня, вы вполне были готовы отдать за него жизнь."),
+                scene14_emotion("вопрос"),
+                scene14_say("Динара", "Эй ты в порядке?"),
+                scene14_pause(0.8),
+                scene14_say("Динара", "Ау..?"),
+                scene14_say("Рассказчик", "Наконец, вы собрали всю свою волю в кулак."),
+                scene14_say("Рассказчик", "Пора было выразить ей свои чувства по отношению к сладкому рулету!"),
+                scene14_say("Игрок", "А?"),
+                scene14_say("Игрок", "Да, всё в порядке."),
+                scene14_say("Игрок", "Просто хотел сказать, что"),
+                scene14_say("Игрок", "Никогда в своей жизни, я не видел ничего прекраснее, чем.."),
+                scene14_pause(0.8),
+                scene14_say("Рассказчик", "Девушка молча смотрела на вас с нескрываемым интересом."),
+                scene14_say("Игрок", "Динара"),
+                scene14_say("Игрок", "Я люблю сладкий рулет!"),
+                scene14_say("Рассказчик", "Смущённый, вы опустили взгляд на пол."),
+                scene14_fade("close", 0.9),
+                scene14_pause(1.1),
+                scene14_say("Динара", "Вот значит как.."),
+                scene14_pause(0.8),
+                scene14_emotion("смущение"),
+                scene14_say("Динара", "Видимо эти гоблины хорошенько ударили тебя по голове.."),
+                scene14_say("Рассказчик", "Перепачканные, липкие руки девушки касаются вашего лица."),
+                scene14_say("Рассказчик", "Вы подняли свой взгляд."),
+                scene14_fade("open", 0.9),
+                scene14_say("Рассказчик", "Динара, с нескрываемой усмешкой, смотрела на вас."),
+                scene14_emotion("Счастье"),
+                scene14_say("Динара", "Да.."),
+                scene14_pause(0.8),
+                scene14_say("Динара", "Взгляд конечно.."),
+                scene14_say("Динара", "Пришибленный.."),
+                scene14_say("Динара", "Может тебе стоит немного отдохнуть?"),
+                scene14_say("Игрок", "Нет, я в порядке"),
+                scene14_say("Игрок", "Поверь я не повредился рассудком."),
+                scene14_say("Игрок", "Просто.."),
+                scene14_say("Игрок", "Мне вдруг стало ясно"),
+                scene14_say("Игрок", "Что я не смогу больше жить без сладкого рулета"),
+                scene14_say("Рассказчик", "И в это мгновение вас одолел страх:"),
+                scene14_say("Рассказчик", "А что если.."),
+                scene14_say("Рассказчик", "Если она подумает..."),
+                scene14_pause(),
+                scene14_say("Рассказчик", "что вы один из них, негодяев и воров сладкого рулета?"),
+                scene14_say("Рассказчик", "Что если Динара выгонит вас, только подумав об этом?"),
+                scene14_say("Рассказчик", "Нет.."),
+                scene14_say("Рассказчик", "Вы не могли допустить этого!"),
+                scene14_pause(0.8),
+                scene14_say("Рассказчик", "Девушка всё ещё озадаченно смотрела на вас."),
+                scene14_say("Игрок", "Динара!"),
+                scene14_say("Игрок", "Не подумай!"),
+                scene14_say("Игрок", "Я не один из них!"),
+                scene14_say("Игрок", "Я не собираюсь воровать твой сладкий рулет!"),
+                scene14_say("Рассказчик", "Вам было сложно прочитать эмоции девушки, но одно вы могли понять наверняка:"),
+                scene14_say("Рассказчик", "Кажется, она поняла вас. По крайней мере поняла так, как могла это понять."),
+                scene14_say("Рассказчик", "На её лице явно читалось небольшое разочарование после ваших слов."),
+                scene14_emotion("Счастье"),
+                scene14_say("Динара", "Пойдём " + p),
+                scene14_say("Динара", "Я наведу целебного отвара."),
+                scene14_say("Динара", "Надеюсь, ты скоро придёшь в себя."),
+                scene14_say("Рассказчик", "Вы согласно кивнули и послушно последовали за девушкой."),
+                scene14_say("Рассказчик", "Ваш разум был занят мыслями о сладком рулете."),
+                scene14_say("Рассказчик", "Вы с нескрываемым интересом наблюдали за Динарой"),
+                scene14_say("Рассказчик", "В то время, пока она придавала тесту необходимую форму.."),
+                scene14_pause(1.0),
+                scene14_say("Рассказчик", "Воистину, этот сладкий рулет обещал стать отменным."),
+            ]
+        else:
+            events = [
+                scene14_say("Рассказчик", "Выбор был сделан."),
+                scene14_say("Рассказчик", "Всё оказалось предельно просто.."),
+                scene14_say("Рассказчик", "Вы."),
+                scene14_say("Рассказчик", "Всё это время подсознательно ваши мысли были обращенны к вашей же собственной персоне."),
+                scene14_say("Рассказчик", "Буквально вчера ВЫ не имели ни малейшего значения для самого СЕБЯ"),
+                scene14_say("Рассказчик", "А уже сегодня.. Сегодня, вы понастоящему раскрыли собственную ценность."),
+                scene14_emotion("вопрос"),
+                scene14_say("Динара", "Эй ты в порядке?"),
+                scene14_pause(0.8),
+                scene14_say("Динара", "Ау..?"),
+                scene14_say("Рассказчик", "Наконец, придя в себя"),
+                scene14_say("Рассказчик", "Вы сфокусировали свой взгляд на девушке."),
+                scene14_say("Рассказчик", "Вы были спокойны. Ваши плечи расправленны, а взгляд был ясен."),
+                scene14_say("Игрок", "Всё в порядке, Динара"),
+                scene14_say("Динара", "Так.."),
+                scene14_say("Динара", "Ты так будешь пялиться на меня как безумец?"),
+                scene14_say("Игрок", "Я лишь хотел сказать о том,"),
+                scene14_say("Игрок", "Что кажется понял."),
+                scene14_say("Игрок", "Я понял, что смущало меня всё это время."),
+                scene14_say("Игрок", "Динара.."),
+                scene14_say("Динара", "Ну не томи.."),
+                scene14_say("Динара", "Говори уже, что у тебя на уме."),
+                scene14_say("Игрок", "Динара."),
+                scene14_say("Игрок", "Признаюсь, всё это время мне казалось, что я влюбился в тебя"),
+                scene14_say("Игрок", "Но на самом деле, после этого боя.."),
+                scene14_say("Игрок", "Я наконец то смог осознать, что полюбил самого себя.."),
+                scene14_pause(0.8),
+                scene14_say("Игрок", "Самого себя"),
+                scene14_pause(),
+                scene14_say("Игрок", "Понимаешь? Не тебя."),
+                scene14_fade("close", 0.9),
+                scene14_pause(1.1),
+                scene14_emotion("вопрос"),
+                scene14_say("Динара", "Да я.."),
+                scene14_say("Динара", "Я даже как-то.."),
+                scene14_pause(),
+                scene14_say("Динара", "Не сомневалась в этом"),
+                scene14_say("Динара", "Ты же особенный как ни как..."),
+                scene14_say("Динара", "Чего с тебя взять то."),
+                scene14_fade("open", 0.9),
+                scene14_say("Рассказчик", "Вы не были разочарованны её ответом.."),
+                scene14_say("Рассказчик", "В конце концов, её ответ не имел для ВАС никакого значения."),
+                scene14_say("Рассказчик", "Девушка стояла перед вами, и кажется"),
+                scene14_say("Рассказчик", "На её лице читалось разочарование с нескрываемой виной.."),
+                scene14_say("Рассказчик", "На секунду, вам показалось, что так и должно быть!"),
+                scene14_say("Рассказчик", "Пусть она."),
+                scene14_say("Рассказчик", "Пусть это она чувствует себя виновной за то, что не поддержала ВАС."),
+                scene14_say("Рассказчик", "Вы довольно ухмыльнулись."),
+                scene14_say("Игрок", "Динара!"),
+                scene14_say("Игрок", "Я не эгоист"),
+                scene14_say("Игрок", "Ты, действительно хороша, но я.."),
+                scene14_say("Игрок", "Но Я всё же лучше!"),
+                scene14_pause(0.8),
+                scene14_say("Игрок", "Пойдём. Сладкий рулет сам себя не приготовит."),
+                scene14_say("Рассказчик", "Вы поменялись ролями, и теперь уже Динара явно была в ступоре после ваших слов."),
+                scene14_say("Рассказчик", "Взяв девушку за руку, вы повели её за собой в сторону стола, где вашу пару ожидало тесто."),
+                scene14_say("Рассказчик", "Поздравляю."),
+                scene14_say("Рассказчик", "Вы полюбили себя, и теперь можете гордиться собой."),
+                scene14_say("Рассказчик", "Вы молча наблюдали за девушкой.."),
+                scene14_say("Рассказчик", "Ваш разум был занят самоублажением, и вас это вполне устраивало."),
+                scene14_say("Рассказчик", "Нет, девушка несомненно была хороша, но вот вы.."),
+                scene14_say("Рассказчик", "Вы — само совершенство!"),
+                scene14_pause(1.0),
+                scene14_say("Рассказчик", "В какой-то момент Динара заметно поникла, и вы сразу это заметили."),
+                scene14_say("Рассказчик", "Ну и пусть."),
+                scene14_say("Рассказчик", "Сама в этом виновата."),
+            ]
+
+        events.extend([
+            scene14_say("Рассказчик", "Яростные звуки со стороны комнаты."),
+            scene14_emotion("вопрос"),
+            scene14_say("Динара", scene14_player_name + ", ты же не забыл запереть дверь на засов?"),
+        ])
+        if scene14_branch == "RR":
+            events.extend([
+                scene14_say("Игрок", "Ой.."),
+                scene14_say("Рассказчик", "Вы мысленно бранили себя за эту оплошность."),
+                scene14_say("Рассказчик", "Как же так.."),
+                scene14_say("Рассказчик", "Как вы могли допустить такое?"),
+                scene14_say("Рассказчик", "Из-за вашей собственной невнимательности"),
+                scene14_say("Рассказчик", "Динара была под угрозой!"),
+            ])
+        elif scene14_branch == "SR":
+            events.extend([
+                scene14_say("Рассказчик", "Вы бранили себя вслух за эту оплошность."),
+                scene14_say("Рассказчик", "Как же вы могли забыть закрыть дверь?"),
+                scene14_say("Рассказчик", "Сладкий рулет теперь находился под угрозой"),
+                scene14_say("Рассказчик", "Из-за вашей собственной невнимательности!"),
+                scene14_say("Рассказчик", "Нет. Вы не могли допустить, чтобы кто-то похитил сладкий рулет."),
+            ])
+        else:
+            events.extend([
+                scene14_say("Рассказчик", "Вы даже не подумали бранить себя за эту оплошность."),
+                scene14_say("Рассказчик", "Вашей жизни угрожали какие-то оборванцы."),
+                scene14_say("Рассказчик", "Глупцы."),
+                scene14_say("Рассказчик", "Они ещё пожалеют, что решили напасть."),
+                scene14_say("Рассказчик", "Ваш разум был чист, плечи расправленны, а взгляд зорким."),
+                scene14_say("Рассказчик", "Покрепче обхватив " + ("ладонями " if scene14_class_name == "ПЛУТ" else "ладонью ") + scene14_weapon_phrase + ", вы стали готовиться к обороне."),
+            ])
+        scene14_prepare_enemy_visuals()
+        events.extend([
+            # Three regular raiders arrive one by one; the leader arrives last.
+            scene14_spawn_enemy(0, 0.72),
+            scene14_spawn_enemy(1, 0.72),
+            scene14_spawn_enemy(2, 0.72),
+            scene14_spawn_enemy(3, 0.88),
+            scene14_say("Рассказчик", "Грязные, зловонные варвары-разбойники!"),
+            scene14_say("Рассказчик", "Среди них выделялся лидер!"),
+            scene14_say("Рассказчик", "Огромный, самый грязный и бородатый."),
+            scene14_say("Рассказчик", "Кажется, все уже прекрасно понимали что сейчас будет происходить."),
+            scene14_say("Варвар 1", "Мы отберём ваш сладкий рулет!"),
+            scene14_say("Варвар 2", "Рулет.. РУЛЕТ!"),
+            scene14_say("Варвар 3", "Этот сладкий рулет будет нашим!"),
+            scene14_say("Варвар 3", "ГРАБЬ! НАСИЛУЙ! ЖГИ!"),
+            scene14_say("Варвар 2", "МЫ ЗАБЕРЁМ ЕГО!"),
+            scene14_say("Динара", "Вы не получите мой сладкий рулет!"),
+            scene14_say("Динара", "Он даже ещё не готов!"),
+            scene14_say("Динара", "Выметайтесь из моего дома!"),
+            scene14_say("Динара", "(игрок) разберись с ними!"),
+            scene14_say("Лидер варваров", "Ахахаха"),
+            scene14_say("Лидер варваров", "Присоединяйся ко мне, (герой) и вместе мы будем похищать сладкие рулеты вместе как отец и сын"),
+            scene14_say("Лидер варваров", "Сладкий рулет будет нашим, или будет уничтожен!"),
+            {"kind": "end"},
+        ])
+        scene14_set_events(events)
+        print("[EVT005] Scene 14 branch selected:", scene14_branch)
+
+    def scene14_choose(choice_index):
+        nonlocal scene14_wise_count, scene14_wise_removed
+        if scene14_wise_removed:
+            if not 0 <= int(choice_index) < 3:
+                return
+            begin_scene14_branch(int(choice_index))
+            return
+        if int(choice_index) == 3:
+            if scene14_wise_count == 0:
+                scene14_wise_count = 1
+                scene14_start_wise_sequence(False)
+            else:
+                scene14_wise_count = 2
+                scene14_wise_removed = True
+                scene14_start_wise_sequence(True)
+            return
+        if 0 <= int(choice_index) < 3:
+            begin_scene14_branch(int(choice_index))
+
+    def advance_scene14():
+        nonlocal scene14_elapsed, scene14_event_index
+        if stage != "scene14_dialogue" or scene14_current_line is None:
+            return
+        text = scene14_current_line["text"]
+        if visible_character_count(text, scene14_elapsed) < len(text):
+            scene14_elapsed = text_duration(text) + 1.0
+            return
+        scene14_event_index += 1
+        scene14_enter_next_event()
+
+    def finish_scene14():
+        nonlocal stage
+        stage = "scene14_invasion_ready"
+        print("[EVT005] Scene 14 is complete. Scene 15 barbarian sprites and battle are next.")
+
+    def finish_scene13():
+        nonlocal stage, scene13_completed
+        nonlocal kitchen_notice, kitchen_notice_timer
+
+        scene13_completed = True
+        begin_scene14()
+        kitchen_notice = "Сцена 13 завершена."
+        kitchen_notice_timer = 3.0
+        print("[EVT005] Scene 13 completed; ready for Scene 14 integration.")
+
     def advance_action():
         nonlocal narrator_index
         nonlocal dialogue_elapsed
@@ -4968,6 +5893,20 @@ def main():
 
         if stage == "kitchen_dialogue":
             advance_kitchen_dialogue()
+            return
+
+        if stage == "scene13_dialogue":
+            advance_scene13()
+            return
+
+        if stage == "scene14_dialogue":
+            advance_scene14()
+            return
+
+        if stage in ("scene14_choice", "scene14_pause", "scene14_fade", "scene14_wise_timer", "scene14_enemy_spawn", "scene14_invasion_ready"):
+            return
+
+        if stage in ("scene13_choice", "scene13_end"):
             return
 
         if stage == "story_dialogue":
@@ -5252,6 +6191,37 @@ def main():
         elif stage == "kitchen_dialogue":
             kitchen_dialogue_elapsed += dt
 
+        elif stage == "scene13_dialogue":
+            scene13_elapsed += dt
+
+        elif stage == "scene14_dialogue":
+            scene14_elapsed += dt
+        elif stage == "scene14_pause":
+            scene14_pause_remaining = max(0.0, scene14_pause_remaining - dt)
+            if scene14_pause_remaining <= 0.0:
+                scene14_event_index += 1
+                scene14_enter_next_event()
+        elif stage == "scene14_fade":
+            scene14_fade_elapsed += dt
+            fraction = min(1.0, scene14_fade_elapsed / max(0.05, scene14_fade_duration))
+            if scene14_fade_mode == "close":
+                scene14_screen_black_alpha = int(255 * fraction)
+            else:
+                scene14_screen_black_alpha = int(255 * (1.0 - fraction))
+            if fraction >= 1.0:
+                scene14_event_index += 1
+                scene14_enter_next_event()
+        elif stage == "scene14_wise_timer":
+            scene14_timer_remaining = max(0.0, scene14_timer_remaining - dt)
+            if scene14_timer_remaining <= 0.0:
+                scene14_event_index += 1
+                scene14_enter_next_event()
+        elif stage == "scene14_enemy_spawn":
+            scene14_enemy_spawn_elapsed += dt
+            if scene14_enemy_spawn_elapsed >= scene14_enemy_spawn_duration:
+                scene14_event_index += 1
+                scene14_enter_next_event()
+
         elif stage == "story_dialogue":
             story_elapsed += dt
 
@@ -5349,6 +6319,45 @@ def main():
                 if event.key == pygame.K_r and stage not in ("defeat_choices",):
                     reset_scene()
                     pygame.key.stop_text_input()
+                    continue
+
+                if stage == "scene13_choice":
+                    if event.key in (pygame.K_UP, pygame.K_LEFT):
+                        scene13_choice_index = (scene13_choice_index - 1) % 2
+                    elif event.key in (pygame.K_DOWN, pygame.K_RIGHT):
+                        scene13_choice_index = (scene13_choice_index + 1) % 2
+                    elif event.key in (pygame.K_1, pygame.K_2):
+                        begin_scene13_branch(event.key - pygame.K_1)
+                    elif event.key == pygame.K_RETURN:
+                        begin_scene13_branch(scene13_choice_index)
+                    continue
+
+                if stage == "scene13_end" and event.key in (pygame.K_SPACE, pygame.K_RETURN):
+                    finish_scene13()
+                    continue
+
+                if stage == "scene14_choice":
+                    scene14_choice_count = 3 if scene14_wise_removed else 4
+                    if event.key in (pygame.K_UP, pygame.K_LEFT):
+                        scene14_choice_index = (scene14_choice_index - 1) % scene14_choice_count
+                    elif event.key in (pygame.K_DOWN, pygame.K_RIGHT):
+                        scene14_choice_index = (scene14_choice_index + 1) % scene14_choice_count
+                    elif event.key in (pygame.K_1, pygame.K_2, pygame.K_3, pygame.K_4):
+                        scene14_requested = event.key - pygame.K_1
+                        if scene14_requested < scene14_choice_count:
+                            scene14_choose(scene14_requested)
+                    elif event.key == pygame.K_RETURN:
+                        scene14_choose(scene14_choice_index)
+                    continue
+
+                if stage in ("scene14_pause", "scene14_fade", "scene14_wise_timer", "scene14_enemy_spawn"):
+                    continue
+
+                if stage == "scene14_invasion_ready":
+                    continue
+
+                if stage == "scene14_dialogue" and event.key in (pygame.K_SPACE, pygame.K_RETURN):
+                    advance_scene14()
                     continue
 
                 if event.key == pygame.K_SPACE:
@@ -5504,6 +6513,47 @@ def main():
             elif event.type == pygame.MOUSEBUTTONDOWN:
 
                 if event.button != 1:
+                    continue
+
+                if stage == "scene13_dialogue":
+                    advance_scene13()
+                    continue
+
+                if stage == "scene13_choice":
+                    scene13_choice_rects = (
+                        pygame.Rect(335, 185, 290, 85),
+                        pygame.Rect(335, 285, 290, 100),
+                    )
+                    clicked_choice = None
+                    for scene13_option_index, scene13_option_rect in enumerate(scene13_choice_rects):
+                        if scene13_option_rect.collidepoint(event.pos):
+                            clicked_choice = scene13_option_index
+                            break
+                    if clicked_choice is not None:
+                        begin_scene13_branch(clicked_choice)
+                    continue
+
+                if stage == "scene13_end":
+                    finish_scene13()
+                    continue
+
+                if stage == "scene14_dialogue":
+                    advance_scene14()
+                    continue
+
+                if stage == "scene14_choice":
+                    scene14_choice_count = 3 if scene14_wise_removed else 4
+                    scene14_rects = [pygame.Rect(225, 142 + i * 59, 510, 50) for i in range(scene14_choice_count)]
+                    for scene14_i, scene14_rect in enumerate(scene14_rects):
+                        if scene14_rect.collidepoint(event.pos):
+                            scene14_choose(scene14_i)
+                            break
+                    continue
+
+                if stage in ("scene14_pause", "scene14_fade", "scene14_wise_timer", "scene14_enemy_spawn"):
+                    continue
+
+                if stage == "scene14_invasion_ready":
                     continue
 
                 # Кухонный диалог имеет отдельный обработчик.
@@ -5670,6 +6720,191 @@ def main():
                             )
                             kitchen_target_action = "cleanup_pickup_corpse"
                             kitchen_target_item_id = cleanup_clicked_corpse["id"]
+                            continue
+
+                    # EVT005 Scene 12 Phase 3: three independent cleanup tasks
+# EVT005 Scene 12 Phase 3 props atlas correction.
+                    if cleanup_state["active"] and not cleanup_state["complete"]:
+                        # A goblin body occupies the player's hands until it is
+                        # carried to the exit zone; do not start another task meanwhile.
+                        if cleanup_state["carried"] is not None:
+                            cleanup_exit_rect = pygame.Rect(38, 365, 170, 105)
+                            if cleanup_exit_rect.collidepoint(event.pos):
+                                kitchen_move_target = cleanup_state["exit_approach"]
+                                kitchen_target_action = "cleanup_deliver_corpse"
+                                kitchen_target_item_id = cleanup_state["carried"]
+                            else:
+                                kitchen_notice = "Отнеси тело к обозначенной зоне «На улицу»."
+                                kitchen_notice_timer = 1.8
+                            continue
+
+                        # Placement uses one carried object at a time. Click the
+                        # scattered item, then click its highlighted original slot.
+                        carried_prop_id = cleanup_state["placement_carried"]
+                        if carried_prop_id is not None:
+                            carried_prop = next(
+                                (item for item in cleanup_state["props"] if item["id"] == carried_prop_id),
+                                None,
+                            )
+                            if carried_prop is not None:
+                                target_rect = carried_prop["world_item"]["image"].get_rect(
+                                    center=carried_prop["target"]
+                                ).inflate(24, 24)
+                                if target_rect.collidepoint(event.pos):
+                                    carried_prop["world_item"]["position"] = tuple(carried_prop["target"])
+                                    carried_prop["world_item"]["rect"] = carried_prop["world_item"]["image"].get_rect(
+                                        center=carried_prop["target"]
+                                    )
+                                    carried_prop["status"] = "placed"
+                                    cleanup_state["placement_carried"] = None
+                                    kitchen_move_target = None
+                                    kitchen_target_action = None
+                                    kitchen_target_item_id = None
+                                    cleanup_state["arranged"] = sum(
+                                        1 for item in cleanup_state["props"] if item["status"] == "placed"
+                                    )
+                                    kitchen_notice = f"Предмет на месте: {cleanup_state['arranged']}/{len(cleanup_state['props'])}."
+                                    kitchen_notice_timer = 2.0
+                                    if cleanup_state["arranged"] >= len(cleanup_state["props"]):
+                                        start_kitchen_dialogue([
+                                            {"speaker": "Динара", "text": "Чудестно, займись следующим делом как можно скорей."},
+                                        ], "scene12_check_completion")
+                                else:
+                                    kitchen_notice = "Положи предмет на подсвеченное место."
+                                    kitchen_notice_timer = 1.8
+                            continue
+
+                        selected_prop = None
+                        already_placed_prop = False
+                        for scene12_prop in cleanup_state["props"]:
+                            scene12_world_item = scene12_prop["world_item"]
+                            scene12_item_rect = scene12_world_item["image"].get_rect(
+                                center=scene12_world_item["position"]
+                            )
+                            if scene12_item_rect.collidepoint(event.pos):
+                                if scene12_prop["status"] == "scattered":
+                                    selected_prop = scene12_prop
+                                else:
+                                    already_placed_prop = True
+                                break
+
+                        if already_placed_prop:
+                            kitchen_notice = "Этот предмет уже стоит на своём месте."
+                            kitchen_notice_timer = 1.8
+                            continue
+
+                        if selected_prop is not None:
+                            first_task = not cleanup_state["started"]["any"]
+                            cleanup_state["started"]["any"] = True
+                            cleanup_state["started"]["arrange"] = True
+                            cleanup_state["placement_carried"] = selected_prop["id"]
+                            kitchen_move_target = None
+                            kitchen_target_action = None
+                            kitchen_target_item_id = None
+                            kitchen_notice = "Перенеси предмет к его прежнему месту на кухне."
+                            kitchen_notice_timer = 2.5
+                            if first_task:
+                                start_kitchen_dialogue([
+                                    {"speaker": "Динара", "text": "Всё должно лежать на своих местах.."},
+                                    {"speaker": "Динара", "text": "Будь аккуратней, ничего не разбей!"},
+                                ], None)
+                            continue
+
+                        # Sweeping is available immediately: the broom was given
+                        # in the opening dialogue, not left as a world pickup.
+                        if cleanup_state["broom_picked"]:
+                            dirty_debris = None
+                            for debris_item in cleanup_state["debris"]:
+                                if debris_item["status"] != "dirty":
+                                    continue
+                                debris_rect = pygame.Rect(
+                                    int(debris_item["x"] - 34),
+                                    int(debris_item["y"] - 26),
+                                    68,
+                                    52,
+                                )
+                                if debris_rect.collidepoint(event.pos):
+                                    dirty_debris = debris_item
+                                    break
+                            if dirty_debris is not None:
+                                kitchen_move_target = (
+                                    clamp(dirty_debris["x"] - 42.0, *KITCHEN_PLAYER_X_BOUNDS),
+                                    clamp(dirty_debris["y"], *KITCHEN_PLAYER_Y_BOUNDS),
+                                )
+                                kitchen_target_action = "cleanup_sweep_debris"
+                                kitchen_target_item_id = dirty_debris["id"]
+                                if not cleanup_state["started"]["sweep"]:
+                                    first_task = not cleanup_state["started"]["any"]
+                                    cleanup_state["started"]["any"] = True
+                                    cleanup_state["started"]["sweep"] = True
+                                    sweep_intro_lines = []
+                                    if first_task:
+                                        sweep_intro_lines.extend([
+                                            {"speaker": "Динара", "text": "Если долго смотреть на грязь, то грязь решит посмотреть на тебя."},
+                                            {"speaker": "Динара", "text": "Ты же не хочешь этого, верно?"},
+                                            {"speaker": "Динара", "text": "Скорей подмети тут всё хорошенько."},
+                                        ])
+                                    if cleanup_state["delivered"] < len(cleanup_state["corpses"]):
+                                        sweep_intro_lines.extend([
+                                            {"speaker": "Динара", "text": "Решил, что гоблины тоже кучка грязи?"},
+                                            {"speaker": "Динара", "text": "Метлу не сломай мне!"},
+                                        ])
+                                    if (
+                                        cleanup_state["delivered"] < len(cleanup_state["corpses"])
+                                        and cleanup_state["arranged"] < len(cleanup_state["props"])
+                                    ):
+                                        sweep_intro_lines.extend([
+                                            {"speaker": "Динара", "text": "Ты.. Ты бы по порядку что-ли начал делать.."},
+                                            {"speaker": "Динара", "text": "Тебя не учили помогать маме по дому?"},
+                                        ])
+                                    if sweep_intro_lines:
+                                        start_kitchen_dialogue(sweep_intro_lines, None)
+                                continue
+
+                            if cleanup_state["cleaned"] >= len(cleanup_state["debris"]):
+                                broom_home_x, broom_home_y = cleanup_state["broom_home"]
+                                broom_home_rect = pygame.Rect(
+                                    int(broom_home_x - 58), int(broom_home_y - 34), 116, 68
+                                )
+                                if broom_home_rect.collidepoint(event.pos):
+                                    kitchen_move_target = (
+                                        clamp(broom_home_x, *KITCHEN_PLAYER_X_BOUNDS),
+                                        clamp(broom_home_y, *KITCHEN_PLAYER_Y_BOUNDS),
+                                    )
+                                    kitchen_target_action = "cleanup_return_broom"
+                                    kitchen_target_item_id = "scene12_broom"
+                                    continue
+
+                        # Corpse pickup remains independent of the other tasks.
+                        cleanup_clicked_corpse = None
+                        for cleanup_corpse in cleanup_state["corpses"]:
+                            if cleanup_corpse["status"] != "ground":
+                                continue
+                            cleanup_corpse_rect = pygame.Rect(
+                                int(cleanup_corpse["x"] - 58),
+                                int(cleanup_corpse["y"] - 72),
+                                116,
+                                72,
+                            )
+                            if cleanup_corpse_rect.collidepoint(event.pos):
+                                cleanup_clicked_corpse = cleanup_corpse
+                                break
+
+                        if cleanup_clicked_corpse is not None:
+                            kitchen_move_target = (
+                                clamp(cleanup_clicked_corpse["x"] - 68.0, *KITCHEN_PLAYER_X_BOUNDS),
+                                clamp(cleanup_clicked_corpse["y"], *KITCHEN_PLAYER_Y_BOUNDS),
+                            )
+                            kitchen_target_action = "cleanup_pickup_corpse"
+                            kitchen_target_item_id = cleanup_clicked_corpse["id"]
+                            if not cleanup_state["started"]["bodies"]:
+                                first_task = not cleanup_state["started"]["any"]
+                                cleanup_state["started"]["any"] = True
+                                cleanup_state["started"]["bodies"] = True
+                                if first_task:
+                                    start_kitchen_dialogue([
+                                        {"speaker": "Динара", "text": "Эти гоблины ужасно воняют, вынеси их на улицу как можно скорее!"},
+                                    ], None)
                             continue
 
                     dinara_hit_rect = kitchen_dinara_image.get_rect(
@@ -5851,10 +7086,67 @@ def main():
                             cleanup_state["carried"] = None
                             cleanup_state["delivered"] += 1
                             if cleanup_state["delivered"] >= len(cleanup_state["corpses"]):
-                                kitchen_notice = "Оба гоблина вынесены. Остальная уборка — следующий этап."
+                                kitchen_notice = "Оба гоблина вынесены."
+                                kitchen_notice_timer = 2.5
+                                start_kitchen_dialogue([
+                                    {"speaker": "Динара", "text": "Чудестно, займись следующим делом как можно скорей."},
+                                ], "scene12_check_completion")
                             else:
                                 kitchen_notice = "Готово. Теперь вынеси второго гоблина."
+                                kitchen_notice_timer = 3.0
+
+                    elif kitchen_target_action == "cleanup_pickup_broom":
+                        # Compatibility fallback only. In the scenario the broom
+                        # has already been issued by Dinara at Scene 12 entry.
+                        cleanup_state["broom_picked"] = True
+                        cleanup_state["broom"]["status"] = "carried"
+
+                    elif kitchen_target_action == "cleanup_sweep_debris":
+                        debris_item = next(
+                            (
+                                item for item in cleanup_state["debris"]
+                                if item["id"] == kitchen_target_item_id and item["status"] == "dirty"
+                            ),
+                            None,
+                        )
+                        if debris_item is not None and cleanup_state["broom_picked"]:
+                            debris_item["status"] = "cleaned"
+                            cleanup_state["cleaned"] = sum(
+                                1 for item in cleanup_state["debris"] if item["status"] == "cleaned"
+                            )
+                            cleanup_state["sweep_target"] = debris_item["id"]
+                            cleanup_state["sweep_started_ms"] = pygame.time.get_ticks()
+                            sweep_count = cleanup_state["cleaned"]
+                            sweep_dialogue = {
+                                1: "Ты не плохо управляешься с метлой!",
+                                2: "Мети активней, ни одной пылинки не должно остаться.",
+                                3: "*неразборчиво напевает песню*",
+                                4: "Ещё немного, ещё чуть чуть..",
+                                5: "Отлично! Молодец.",
+                            }.get(sweep_count)
+                            if sweep_count >= len(cleanup_state["debris"]):
+                                kitchen_notice = "Пол чистый. Положи метлу в угол."
+                                kitchen_notice_timer = 3.0
+                                start_kitchen_dialogue([
+                                    {"speaker": "Динара", "text": sweep_dialogue or "Отлично! Молодец."},
+                                    {"speaker": "Динара", "text": "Чудно, положи метлу в угол и приступай к другому делу."},
+                                ], None)
+                            else:
+                                kitchen_notice = f"Убрано: {sweep_count}/{len(cleanup_state['debris'])}. Продолжай подметать."
+                                kitchen_notice_timer = 2.5
+                                if sweep_dialogue:
+                                    start_kitchen_dialogue([
+                                        {"speaker": "Динара", "text": sweep_dialogue},
+                                    ], None)
+
+                    elif kitchen_target_action == "cleanup_return_broom":
+                        if cleanup_state["broom_picked"] and cleanup_state["cleaned"] >= len(cleanup_state["debris"]):
+                            cleanup_state["broom_picked"] = False
+                            cleanup_state["broom"]["status"] = "stored"
+                            cleanup_state["broom_returned"] = True
+                            kitchen_notice = "Метла возвращена в угол."
                             kitchen_notice_timer = 3.0
+                            scene12_update_completion()
 
                     kitchen_move_target = None
                     kitchen_target_action = None
@@ -6434,6 +7726,166 @@ def main():
         # Кухня: свободное перемещение и диалоги
         # ----------------------------------------------------
 
+        elif stage in ("scene13_dialogue", "scene13_choice", "scene13_end"):
+
+            frame.blit(kitchen_room, (0, 0))
+
+            # Scene 13 uses the same full-size presentation style as the
+            # pre-battle story dialogue, never the kitchen chibi sprites.
+            if scene13_player_full_image is not None:
+                draw_character(frame, scene13_player_full_image, 245, 250)
+
+            scene13_line = None
+            if scene13_lines:
+                if stage == "scene13_end" and scene13_last_line is not None:
+                    scene13_line = scene13_last_line
+                elif 0 <= scene13_index < len(scene13_lines):
+                    scene13_line = scene13_lines[scene13_index]
+
+            scene13_emotion_name = scene13_dinara_emotion
+            if scene13_line is not None and scene13_line.get("emotion"):
+                scene13_emotion_name = scene13_line["emotion"]
+            scene13_dinara_image = emotions.get(
+                scene13_emotion_name,
+                emotions.get("Счастье", neutral)
+            )
+            draw_character(frame, scene13_dinara_image, 730, 250)
+
+            if stage in ("scene13_dialogue", "scene13_end") and scene13_line is not None:
+                draw_dialogue_panel(
+                    frame,
+                    speaker_font,
+                    message_font,
+                    scene13_line["speaker"],
+                    scene13_line["text"],
+                    scene13_elapsed,
+                    show_full=(stage == "scene13_end"),
+                )
+            elif stage == "scene13_choice":
+                draw_dialogue_panel(
+                    frame,
+                    speaker_font,
+                    message_font,
+                    "Рассказчик",
+                    "Как вы ответите Динаре?",
+                    99999.0,
+                    show_full=True,
+                )
+                scene13_choice_labels = (
+                    "Ну.. Это было слишком просто",
+                    "Ха-ха! Расплюнуть! Можно было придумать что-то более сложное.",
+                )
+                scene13_choice_rects = (
+                    pygame.Rect(335, 185, 290, 85),
+                    pygame.Rect(335, 285, 290, 100),
+                )
+                for scene13_option_index, (scene13_option_label, scene13_option_rect) in enumerate(zip(scene13_choice_labels, scene13_choice_rects)):
+                    selected_fill = (53, 48, 39) if scene13_option_index == scene13_choice_index else (18, 24, 38)
+                    selected_border = GOLD if scene13_option_index == scene13_choice_index else PANEL_INNER_BORDER
+                    pygame.draw.rect(frame, selected_fill, scene13_option_rect, border_radius=6)
+                    pygame.draw.rect(frame, selected_border, scene13_option_rect, width=2, border_radius=6)
+                    scene13_wrapped = wrap_text(small_font, scene13_option_label, scene13_option_rect.width - 34)
+                    scene13_text_y = scene13_option_rect.y + 12
+                    for scene13_text_line in scene13_wrapped:
+                        scene13_rendered = small_font.render(scene13_text_line, True, TEXT_COLOR)
+                        frame.blit(scene13_rendered, (scene13_option_rect.x + 18, scene13_text_y))
+                        scene13_text_y += scene13_rendered.get_height() + 3
+                draw_centered_text(
+                    frame,
+                    small_font,
+                    "1 / 2 или стрелки, ENTER — подтвердить",
+                    MUTED_COLOR,
+                    (WIDTH // 2, 372),
+                )
+
+            if stage == "scene13_end":
+                draw_centered_text(
+                    frame,
+                    small_font,
+                    "SPACE / ЛКМ — продолжить",
+                    MUTED_COLOR,
+                    (WIDTH // 2, 526),
+                )
+
+        elif stage in ("scene14_dialogue", "scene14_choice", "scene14_pause", "scene14_fade", "scene14_wise_timer", "scene14_enemy_spawn", "scene14_invasion_ready"):
+
+            frame.blit(kitchen_room, (0, 0))
+            if scene14_enemy_count > 0:
+                scene14_draw_enemy_lineup(frame)
+            else:
+                if scene14_player_full_image is not None:
+                    draw_character(frame, scene14_player_full_image, 245, 250)
+                if scene14_dinara_image is not None:
+                    draw_character(frame, scene14_dinara_image, 730, 250)
+
+            if stage == "scene14_dialogue" and scene14_current_line is not None:
+                draw_dialogue_panel(
+                    frame, speaker_font, message_font,
+                    scene14_current_line["speaker"],
+                    scene14_current_line["text"],
+                    scene14_elapsed,
+                )
+            elif stage == "scene14_pause" and scene14_current_line is not None:
+                draw_dialogue_panel(
+                    frame, speaker_font, message_font,
+                    scene14_current_line["speaker"],
+                    scene14_current_line["text"],
+                    text_duration(scene14_current_line["text"]) + 1.0,
+                    show_full=True,
+                    allow_continue=False,
+                )
+            elif stage == "scene14_choice":
+                draw_dialogue_panel(
+                    frame, speaker_font, message_font,
+                    "Рассказчик", "Вам предстоит сделать выбор. Кто же достоин вашего внимания? Отвечайте мудро, ибо это выбор всей вашей жизни...",
+                    99999.0, show_full=True, allow_continue=False,
+                )
+                labels = [
+                    "Моё сердце принадлежит Динаре..",
+                    "Никогда бы в жизни не подумал, что сладкий рулет будет значить столько..",
+                    "На самом деле — Я. Я и никто больше.",
+                    "Ответить мудро.",
+                ]
+                if scene14_wise_removed:
+                    labels = labels[:3]
+                rects = [pygame.Rect(225, 142 + i * 59, 510, 50) for i in range(len(labels))]
+                for i, (label, rect) in enumerate(zip(labels, rects)):
+                    fill = (55, 47, 36) if i == scene14_choice_index else (17, 24, 39)
+                    border = GOLD if i == scene14_choice_index else PANEL_INNER_BORDER
+                    pygame.draw.rect(frame, fill, rect, border_radius=5)
+                    pygame.draw.rect(frame, border, rect, width=2, border_radius=5)
+                    wrapped = wrap_text(small_font, label, rect.width - 30)
+                    line_height = small_font.get_height() + 1
+                    block_height = len(wrapped) * line_height
+                    line_y = rect.centery - block_height // 2
+                    for wrapped_line in wrapped:
+                        rendered = small_font.render(wrapped_line, True, TEXT_COLOR)
+                        frame.blit(rendered, rendered.get_rect(center=(rect.centerx, line_y + line_height // 2)))
+                        line_y += line_height
+                draw_centered_text(frame, small_font, "↑ / ↓ или 1–4 • ENTER / ЛКМ — выбрать", MUTED_COLOR, (WIDTH // 2, 382))
+            elif stage == "scene14_wise_timer":
+                draw_dialogue_panel(
+                    frame, speaker_font, message_font,
+                    "Рассказчик", "Вы наслаждаетесь своим выбором. Время ещё не истекло.",
+                    99999.0, show_full=True, allow_continue=False,
+                )
+                remaining = max(0, int(scene14_timer_remaining))
+                minutes, seconds = divmod(remaining, 60)
+                hours, minutes = divmod(minutes, 60)
+                draw_centered_text(frame, message_font, f"{hours:02d}:{minutes:02d}:{seconds:02d}", GOLD, (WIDTH // 2, 275))
+            elif stage == "scene14_invasion_ready" and scene14_current_line is not None:
+                draw_dialogue_panel(
+                    frame, speaker_font, message_font,
+                    scene14_current_line["speaker"],
+                    scene14_current_line["text"],
+                    99999.0, show_full=True, allow_continue=False,
+                )
+
+            if stage == "scene14_fade" or scene14_screen_black_alpha > 0:
+                overlay = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+                overlay.fill((0, 0, 0, max(0, min(255, scene14_screen_black_alpha))))
+                frame.blit(overlay, (0, 0))
+
         elif stage in ("kitchen_scene", "kitchen_dialogue"):
 
             frame.blit(kitchen_room, (0, 0))
@@ -6446,6 +7898,11 @@ def main():
             # ------------------------------------------------
 
             for item in kitchen_items:
+                if (
+                    cleanup_state["active"]
+                    and cleanup_state["placement_carried"] == item["id"]
+                ):
+                    item["position"] = pygame.mouse.get_pos()
                 item_rect = item["image"].get_rect(
                     center=item["position"]
                 )
@@ -6740,62 +8197,134 @@ def main():
             # Короткие уведомления
             # ------------------------------------------------
 
-            # EVT005 Scene 12: persistent corpse sprites and carry destination.
+            # EVT005 Scene 12 Phase 2: custom corpses, broom, debris and quest HUD.
             if cleanup_state["active"]:
                 for cleanup_corpse in cleanup_state["corpses"]:
                     if cleanup_corpse["status"] == "delivered":
                         continue
                     corpse_index = cleanup_corpse["index"]
-                    if 0 <= corpse_index < len(goblin_combatants):
+                    corpse_image = scene12_sprite(
+                        f"corpses/primary/goblin_corpse_{corpse_index + 1:02d}.png"
+                    )
+                    if corpse_image is None and 0 <= corpse_index < len(goblin_combatants):
                         corpse_image = pygame.transform.rotate(
-                            goblin_combatants[corpse_index]["image"],
-                            90,
+                            goblin_combatants[corpse_index]["image"], 90
                         )
+                    if corpse_image is not None:
                         if cleanup_corpse["status"] == "carried":
                             corpse_rect = corpse_image.get_rect(
-                                midbottom=(int(player_foot_x), int(player_foot_y - 52))
+                                midbottom=(int(player_foot_x), int(player_foot_y - 48))
                             )
                         else:
                             corpse_rect = corpse_image.get_rect(
-                                midbottom=(
-                                    int(cleanup_corpse["x"]),
-                                    int(cleanup_corpse["y"]),
-                                )
+                                midbottom=(int(cleanup_corpse["x"]), int(cleanup_corpse["y"]))
                             )
                         frame.blit(corpse_image, corpse_rect)
 
+                # Debris spots stay highlighted; sweeping is independent from body cleanup.
+                for debris_item in cleanup_state["debris"]:
+                    if debris_item["status"] != "dirty":
+                        continue
+                    debris_image = scene12_sprite(f"debris/{debris_item['kind']}.png")
+                    if debris_image is not None:
+                        debris_scaled = pygame.transform.scale(debris_image, (48, 34))
+                        debris_rect = debris_scaled.get_rect(
+                            midbottom=(int(debris_item["x"]), int(debris_item["y"]))
+                        )
+                        frame.blit(debris_scaled, debris_rect)
+
+                # The broom is issued in the Scene 12 dialogue and follows the player until returned.
+                broom = cleanup_state["broom"]
+                if not cleanup_state["broom_picked"] and broom["status"] in ("ground", "stored"):
+                    broom_image = scene12_sprite("broom/broom_frame_01.png")
+                    if broom_image is not None:
+                        broom_scaled = pygame.transform.scale(broom_image, (34, 64))
+                        if broom["status"] == "stored":
+                            broom_x, broom_y = cleanup_state["broom_home"]
+                        else:
+                            broom_x, broom_y = broom["x"], broom["y"]
+                        broom_rect = broom_scaled.get_rect(
+                            midbottom=(int(broom_x), int(broom_y))
+                        )
+                        frame.blit(broom_scaled, broom_rect)
+                        if broom["status"] == "ground":
+                            broom_label = tooltip_font.render("МЕТЛА", True, GOLD)
+                            frame.blit(broom_label, broom_label.get_rect(center=(int(broom_x), int(broom_y - 78))))
+                elif cleanup_state["broom_picked"]:
+                    held_broom = scene12_sprite("broom/broom_frame_06.png")
+                    if held_broom is not None:
+                        held_scaled = pygame.transform.scale(held_broom, (28, 54))
+                        frame.blit(held_scaled, (int(player_foot_x + 18), int(player_foot_y - 72)))
+
+                # Six-frame sweeping motion and a short dust puff at the selected debris spot.
+                sweep_id = cleanup_state["sweep_target"]
+                sweep_elapsed = pygame.time.get_ticks() - cleanup_state["sweep_started_ms"]
+                if sweep_id is not None and 0 <= sweep_elapsed < 900:
+                    sweep_item = next((item for item in cleanup_state["debris"] if item["id"] == sweep_id), None)
+                    if sweep_item is not None:
+                        frame_number = min(6, max(1, int(sweep_elapsed // 125) + 1))
+                        sweep_broom = scene12_sprite(f"broom/broom_frame_{frame_number:02d}.png")
+                        if sweep_broom is not None:
+                            sweep_scaled = pygame.transform.scale(sweep_broom, (42, 78))
+                            frame.blit(sweep_scaled, (int(sweep_item["x"] - 20), int(sweep_item["y"] - 80)))
+                        dust_number = min(3, max(1, int(sweep_elapsed // 300) + 1))
+                        dust_image = scene12_sprite(f"effects/dust_puff_{dust_number:02d}.png")
+                        if dust_image is not None:
+                            dust_scaled = pygame.transform.scale(dust_image, (56, 42))
+                            frame.blit(dust_scaled, (int(sweep_item["x"] - 28), int(sweep_item["y"] - 48)))
+
                 if cleanup_state["carried"] is not None:
                     cleanup_exit_rect = pygame.Rect(38, 365, 170, 105)
-                    pygame.draw.rect(
-                        frame,
-                        (27, 47, 39),
-                        cleanup_exit_rect,
-                        border_radius=7,
-                    )
-                    pygame.draw.rect(
-                        frame,
-                        GOLD,
-                        cleanup_exit_rect,
-                        width=2,
-                        border_radius=7,
-                    )
+                    pygame.draw.rect(frame, (27, 47, 39), cleanup_exit_rect, border_radius=7)
+                    pygame.draw.rect(frame, GOLD, cleanup_exit_rect, width=2, border_radius=7)
                     exit_label = small_font.render("НА УЛИЦУ", True, TEXT_COLOR)
                     exit_hint = tooltip_font.render("ЛКМ — вынести тело", True, MUTED_COLOR)
-                    frame.blit(
-                        exit_label,
-                        exit_label.get_rect(center=(cleanup_exit_rect.centerx, cleanup_exit_rect.y + 35)),
-                    )
-                    frame.blit(
-                        exit_hint,
-                        exit_hint.get_rect(center=(cleanup_exit_rect.centerx, cleanup_exit_rect.y + 66)),
-                    )
+                    frame.blit(exit_label, exit_label.get_rect(center=(cleanup_exit_rect.centerx, cleanup_exit_rect.y + 35)))
+                    frame.blit(exit_hint, exit_hint.get_rect(center=(cleanup_exit_rect.centerx, cleanup_exit_rect.y + 66)))
 
-                cleanup_progress = small_font.render(
-                    f"Тела вынесены: {cleanup_state['delivered']}/{len(cleanup_state['corpses'])}",
-                    True,
-                    GOLD,
+                if cleanup_state["broom_picked"] and cleanup_state["cleaned"] >= len(cleanup_state["debris"]):
+                    home_x, home_y = cleanup_state["broom_home"]
+                    home_rect = pygame.Rect(int(home_x - 58), int(home_y - 34), 116, 68)
+                    pygame.draw.rect(frame, (24, 34, 49), home_rect, border_radius=6)
+                    pygame.draw.rect(frame, GOLD, home_rect, width=2, border_radius=6)
+                    home_label = small_font.render("ВЕРНУТЬ МЕТЛУ", True, TEXT_COLOR)
+                    home_hint = tooltip_font.render("ЛКМ — положить", True, MUTED_COLOR)
+                    frame.blit(home_label, home_label.get_rect(center=(home_rect.centerx, home_rect.y + 25)))
+                    frame.blit(home_hint, home_hint.get_rect(center=(home_rect.centerx, home_rect.y + 49)))
+
+                carried_prop_id = cleanup_state["placement_carried"]
+                if carried_prop_id is not None:
+                    carried_prop = next(
+                        (item for item in cleanup_state["props"] if item["id"] == carried_prop_id),
+                        None,
+                    )
+                    if carried_prop is not None:
+                        target_rect = carried_prop["world_item"]["image"].get_rect(
+                            center=carried_prop["target"]
+                        ).inflate(24, 24)
+                        pygame.draw.rect(frame, (30, 43, 59), target_rect, border_radius=5)
+                        pygame.draw.rect(frame, GOLD, target_rect, width=3, border_radius=5)
+                        target_label = small_font.render(
+                            "МЕСТО: " + str(carried_prop["name"]).upper(), True, GOLD
+                        )
+                        frame.blit(
+                            target_label,
+                            target_label.get_rect(center=(target_rect.centerx, target_rect.y - 12)),
+                        )
+
+                bodies_done = cleanup_state["delivered"]
+                debris_done = cleanup_state["cleaned"]
+                props_done = cleanup_state["arranged"]
+                progress_text = (
+                    f"ТЕЛА {bodies_done}/{len(cleanup_state['corpses'])}   |   "
+                    f"ПРЕДМЕТЫ {props_done}/{len(cleanup_state['props'])}   |   "
+                    f"ПОЛ {debris_done}/{len(cleanup_state['debris'])}"
                 )
-                frame.blit(cleanup_progress, cleanup_progress.get_rect(midtop=(WIDTH // 2, 88)))
+                progress_surface = small_font.render(progress_text, True, GOLD)
+                frame.blit(progress_surface, progress_surface.get_rect(midtop=(WIDTH // 2, 88)))
+                if cleanup_state["complete"]:
+                    complete_surface = small_font.render("КУХНЯ УБРАНА", True, GOLD)
+                    frame.blit(complete_surface, complete_surface.get_rect(center=(WIDTH // 2, 118)))
 
             # Мини-портреты открывают экран характеристик и способностей.
             draw_profile_shortcuts(frame)
