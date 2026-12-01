@@ -3469,6 +3469,15 @@ def main():
         "Девку в пещеру, этого на мясо!",
     ]
 
+    # EVT005 Scene 12: independent cleanup state for the post-goblin scene.
+    cleanup_state = {
+        "active": False,
+        "corpses": [],
+        "carried": None,
+        "delivered": 0,
+        "exit_approach": (120.0, 445.0),
+    }
+
     def finish_battle(result):
         nonlocal stage, battle_phase, battle_message, battle_selected_command
         nonlocal battle_story_bodies_visible, battle_story_goblins_visible
@@ -3811,6 +3820,10 @@ def main():
         nonlocal kitchen_target_action, kitchen_target_item_id
         nonlocal player_name, selected_class, selected_class_data
         nonlocal fast_travel_active, fast_travel_restore_state
+        nonlocal kitchen_dialogue_lines, kitchen_dialogue_index
+        nonlocal kitchen_dialogue_elapsed, kitchen_dialogue_next_action
+        nonlocal kitchen_notice, kitchen_notice_timer
+
         if battle_engine is not None:
             for actor_id in ("player", "dinara"):
                 actor = battle_engine.actors[actor_id]
@@ -3820,6 +3833,7 @@ def main():
                     actor["mp"] = actor["max_mp"]
             battle_engine.potion_count = 1
             # После победы зелье группы и MP магических классов восстановлены.
+
         battle_story_bodies_visible = False
         battle_phase = "complete"
         battle_ui_mode = "commands"
@@ -3828,12 +3842,70 @@ def main():
         kitchen_move_target = None
         kitchen_target_action = None
         kitchen_target_item_id = None
+
+        was_fast_travel = fast_travel_active
         if fast_travel_active and fast_travel_restore_state is not None:
             (player_name, selected_class, selected_class_data) = fast_travel_restore_state
             fast_travel_restore_state = None
             fast_travel_active = False
-        stage = "kitchen_scene"
-        print("[EVT005] Battle won; returned to free kitchen movement.")
+
+        # Test/fast-travel battles return to the kitchen without starting story cleanup.
+        if was_fast_travel:
+            stage = "kitchen_scene"
+            print("[EVT005] Test battle won; returned to free kitchen movement.")
+            return
+
+        # The two defeated goblins become persistent kitchen-world objects.
+        cleanup_state["active"] = True
+        cleanup_state["corpses"] = [
+            {
+                "id": "goblin_1",
+                "index": 0,
+                "x": 700.0,
+                "y": 430.0,
+                "status": "ground",
+            },
+            {
+                "id": "goblin_2",
+                "index": 1,
+                "x": 850.0,
+                "y": 430.0,
+                "status": "ground",
+            },
+        ]
+        cleanup_state["carried"] = None
+        cleanup_state["delivered"] = 0
+
+        # Scene 12 opening: continue the supplied scenario without pretending
+        # that the broom/sweeping/furniture mechanics are installed yet.
+        kitchen_dialogue_lines = [
+            {"speaker": "Динара", "text": "Вечно одни проблемы от этих гоблинов..."},
+            {"speaker": "Динара", "text": "Ты только посмотри, какой беспорядок..."},
+            {
+                "speaker": "Рассказчик",
+                "text": "И действительно нападение гоблинов оставило после себя значительный беспорядок.",
+            },
+            {
+                "speaker": "Рассказчик",
+                "text": "И вам, и только вам придётся с этим разбираться.",
+            },
+            {
+                "speaker": "Динара",
+                "text": "Для начала вынеси тела этих негодяев на улицу.",
+            },
+            {
+                "speaker": player_name or "Игрок",
+                "text": "Мне даже нечего сказать, если честно.",
+            },
+        ]
+        kitchen_dialogue_index = 0
+        kitchen_dialogue_elapsed = 0.0
+        kitchen_dialogue_next_action = None
+        kitchen_notice = "ЛКМ — подойти к телу гоблина."
+        kitchen_notice_timer = 5.0
+        stage = "kitchen_dialogue"
+        print("[EVT005] Scene 12 started; two goblin corpses are available for cleanup.")
+
 
     def battle_menu_labels(mode=None):
         mode = mode or battle_ui_mode
@@ -5558,6 +5630,48 @@ def main():
                         stage = "character_profile"
                         continue
 
+                    # EVT005 Scene 12: corpse pickup and carry-to-exit interaction.
+                    if cleanup_state["active"]:
+                        if cleanup_state["carried"] is not None:
+                            cleanup_exit_rect = pygame.Rect(38, 365, 170, 105)
+                            if cleanup_exit_rect.collidepoint(event.pos):
+                                kitchen_move_target = cleanup_state["exit_approach"]
+                                kitchen_target_action = "cleanup_deliver_corpse"
+                                kitchen_target_item_id = cleanup_state["carried"]
+                            else:
+                                kitchen_notice = "Отнеси тело к обозначенной зоне «На улицу»."
+                                kitchen_notice_timer = 1.8
+                            continue
+
+                        cleanup_clicked_corpse = None
+                        for cleanup_corpse in cleanup_state["corpses"]:
+                            if cleanup_corpse["status"] != "ground":
+                                continue
+                            cleanup_corpse_rect = pygame.Rect(
+                                int(cleanup_corpse["x"] - 58),
+                                int(cleanup_corpse["y"] - 72),
+                                116,
+                                72,
+                            )
+                            if cleanup_corpse_rect.collidepoint(event.pos):
+                                cleanup_clicked_corpse = cleanup_corpse
+                                break
+
+                        if cleanup_clicked_corpse is not None:
+                            kitchen_move_target = (
+                                clamp(
+                                    cleanup_clicked_corpse["x"] - 68.0,
+                                    *KITCHEN_PLAYER_X_BOUNDS,
+                                ),
+                                clamp(
+                                    cleanup_clicked_corpse["y"],
+                                    *KITCHEN_PLAYER_Y_BOUNDS,
+                                ),
+                            )
+                            kitchen_target_action = "cleanup_pickup_corpse"
+                            kitchen_target_item_id = cleanup_clicked_corpse["id"]
+                            continue
+
                     dinara_hit_rect = kitchen_dinara_image.get_rect(
                         midbottom=KITCHEN_DINARA_FOOT
                     ).inflate(28, 24)
@@ -5707,6 +5821,40 @@ def main():
                             # Передача происходит только после того,
                             # как персонаж дошёл до Динары.
                             begin_kitchen_item_delivery()
+
+                    elif kitchen_target_action == "cleanup_pickup_corpse":
+                        corpse = next(
+                            (
+                                item for item in cleanup_state["corpses"]
+                                if item["id"] == kitchen_target_item_id
+                                and item["status"] == "ground"
+                            ),
+                            None,
+                        )
+                        if corpse is not None and cleanup_state["carried"] is None:
+                            corpse["status"] = "carried"
+                            cleanup_state["carried"] = corpse["id"]
+                            kitchen_notice = "Тело поднято. Отнеси его к зоне «На улицу»."
+                            kitchen_notice_timer = 2.4
+
+                    elif kitchen_target_action == "cleanup_deliver_corpse":
+                        corpse = next(
+                            (
+                                item for item in cleanup_state["corpses"]
+                                if item["id"] == kitchen_target_item_id
+                                and item["status"] == "carried"
+                            ),
+                            None,
+                        )
+                        if corpse is not None:
+                            corpse["status"] = "delivered"
+                            cleanup_state["carried"] = None
+                            cleanup_state["delivered"] += 1
+                            if cleanup_state["delivered"] >= len(cleanup_state["corpses"]):
+                                kitchen_notice = "Оба гоблина вынесены. Остальная уборка — следующий этап."
+                            else:
+                                kitchen_notice = "Готово. Теперь вынеси второго гоблина."
+                            kitchen_notice_timer = 3.0
 
                     kitchen_move_target = None
                     kitchen_target_action = None
@@ -6591,6 +6739,63 @@ def main():
             # ------------------------------------------------
             # Короткие уведомления
             # ------------------------------------------------
+
+            # EVT005 Scene 12: persistent corpse sprites and carry destination.
+            if cleanup_state["active"]:
+                for cleanup_corpse in cleanup_state["corpses"]:
+                    if cleanup_corpse["status"] == "delivered":
+                        continue
+                    corpse_index = cleanup_corpse["index"]
+                    if 0 <= corpse_index < len(goblin_combatants):
+                        corpse_image = pygame.transform.rotate(
+                            goblin_combatants[corpse_index]["image"],
+                            90,
+                        )
+                        if cleanup_corpse["status"] == "carried":
+                            corpse_rect = corpse_image.get_rect(
+                                midbottom=(int(player_foot_x), int(player_foot_y - 52))
+                            )
+                        else:
+                            corpse_rect = corpse_image.get_rect(
+                                midbottom=(
+                                    int(cleanup_corpse["x"]),
+                                    int(cleanup_corpse["y"]),
+                                )
+                            )
+                        frame.blit(corpse_image, corpse_rect)
+
+                if cleanup_state["carried"] is not None:
+                    cleanup_exit_rect = pygame.Rect(38, 365, 170, 105)
+                    pygame.draw.rect(
+                        frame,
+                        (27, 47, 39),
+                        cleanup_exit_rect,
+                        border_radius=7,
+                    )
+                    pygame.draw.rect(
+                        frame,
+                        GOLD,
+                        cleanup_exit_rect,
+                        width=2,
+                        border_radius=7,
+                    )
+                    exit_label = small_font.render("НА УЛИЦУ", True, TEXT_COLOR)
+                    exit_hint = tooltip_font.render("ЛКМ — вынести тело", True, MUTED_COLOR)
+                    frame.blit(
+                        exit_label,
+                        exit_label.get_rect(center=(cleanup_exit_rect.centerx, cleanup_exit_rect.y + 35)),
+                    )
+                    frame.blit(
+                        exit_hint,
+                        exit_hint.get_rect(center=(cleanup_exit_rect.centerx, cleanup_exit_rect.y + 66)),
+                    )
+
+                cleanup_progress = small_font.render(
+                    f"Тела вынесены: {cleanup_state['delivered']}/{len(cleanup_state['corpses'])}",
+                    True,
+                    GOLD,
+                )
+                frame.blit(cleanup_progress, cleanup_progress.get_rect(midtop=(WIDTH // 2, 88)))
 
             # Мини-портреты открывают экран характеристик и способностей.
             draw_profile_shortcuts(frame)
