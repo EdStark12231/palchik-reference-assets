@@ -105,12 +105,167 @@ BATTLE_EFFECT_SPECS = {
     "goblin_inspire": ("paladin", 1),
 }
 
-# Быстрое воспроизведение 4-кадровых боевых эффектов.
-# 85 мс на кадр вместо прежних ~170 мс: анимация ускорена примерно вдвое.
-BATTLE_VFX_FRAME_SECONDS = 0.040
+# Per-action frame durations are expressed in 60-FPS game ticks.
+BATTLE_VFX_FALLBACK_FRAME_TICKS = (5, 5, 5, 5)
+BATTLE_VFX_FRAME_SECONDS = 5.0 / 60.0
 BATTLE_VFX_FRAME_COUNT = 4
-BATTLE_VFX_DURATION = BATTLE_VFX_FRAME_SECONDS * BATTLE_VFX_FRAME_COUNT
+BATTLE_VFX_DURATION = sum(BATTLE_VFX_FALLBACK_FRAME_TICKS) / 60.0
 BATTLE_VFX_FADE_SECONDS = 0.05
+
+# Each action owns four independent frame durations.
+BATTLE_ACTION_FRAME_TICKS = {
+    "fireball": (6, 6, 9, 12),
+    "flame_wave": (8, 8, 12, 15),
+    "burning_mark": (6, 9, 12, 9),
+    "meteor_rain": (11, 11, 18, 15),
+    "ice_shard": (6, 6, 9, 12),
+    "frost_storm": (11, 11, 18, 15),
+    "ice_chains": (8, 6, 12, 15),
+    "ice_armor": (18, 18, 18, 18),
+    "arcane_bolt": (6, 6, 9, 12),
+    "chain_lightning": (5, 4, 5, 12),
+    "mana_siphon": (12, 12, 15, 18),
+    "time_rift": (18, 18, 24, 18),
+    "staff_strike": (8, 4, 12, 15),
+    "warrior_strike": (14, 4, 12, 15),
+    "circle_attack": (8, 4, 8, 12),
+    "sword_block": (12, 12, 18, 15),
+    "berserk": (11, 11, 18, 15),
+    "venom": (14, 4, 12, 15),
+    "fan_blades": (8, 4, 4, 12),
+    "shadow_jump": (5, 6, 8, 6),
+    "head_strike": (14, 4, 12, 15),
+    "hammer_strike": (14, 4, 12, 15),
+    "faith_shield": (18, 18, 18, 18),
+    "wrath_of_light": (11, 11, 18, 15),
+    "holy_prayer": (18, 18, 18, 18),
+    "dinara_attack": (14, 4, 12, 15),
+    "dinara_heal": (8, 12, 12, 18),
+    "dinara_defend": (12, 12, 18, 15),
+    "goblin_attack": (14, 4, 12, 15),
+    "goblin_net": (10, 8, 12, 15),
+    "goblin_inspire": (18, 18, 18, 18),
+}
+
+# Status VFX use independent four-frame loops. Durations are 60-FPS game ticks.
+# frost/silence/arcane are prepared visually but remain dormant until gameplay adds them.
+# Status icons are taken from the dedicated 4x3 status-icon atlas.
+# Their dictionary keys match BATTLE_STATUS_ICON_CELLS and visual_assets["status_icons"].
+BATTLE_STATUS_VFX_SPECS = {
+    "burn": {"state_key": "burn_turns"},
+    "poison": {"state_key": "poison_turns"},
+    "bleed": {"state_key": "bleed_turns"},
+    "frost": {"state_key": "frost_turns"},
+    "stun": {"state_key": "stun_turns"},
+    "hidden": {"state_key": "hidden_turns"},
+    "shield": {"state_key": "stun_immunity_turns"},
+    "faith_shield": {"state_key": "faith_shield_hits_left"},
+    "taunt": {"state_key": None},
+    "silence": {"state_key": "silence_turns"},
+    "arcane": {"state_key": "arcane_turns"},
+}
+
+
+def battle_vfx_frame_index(frame_ticks, elapsed_seconds):
+    """Return the active frame using cumulative per-frame timing."""
+    ticks = tuple(frame_ticks or BATTLE_VFX_FALLBACK_FRAME_TICKS)
+    elapsed_ticks = max(0.0, float(elapsed_seconds)) * 60.0
+    cumulative = 0
+    for frame_index, frame_duration_ticks in enumerate(ticks):
+        cumulative += int(frame_duration_ticks)
+        if elapsed_ticks < cumulative:
+            return frame_index
+    return len(ticks) - 1
+
+
+
+
+def battle_status_turns_remaining(engine, actor_id, status_key):
+    'Return the gameplay-owned remaining duration/count for a status.'
+    actor = engine.actors.get(actor_id) if engine is not None else None
+    if not actor or not actor.get("alive", False):
+        return 0
+    if status_key == "taunt":
+        return max(0, int(engine.taunt_turns_by_enemy.get(actor_id, 0)))
+    if status_key == "shield":
+        immunity = int(actor.get("stun_immunity_turns", 0) or 0)
+        ordinary_shield = 0
+        if actor.get("shield_label", "\u0417\u0430\u0449\u0438\u0442\u0430") != "\u0429\u0438\u0442 \u0432\u0435\u0440\u044b":
+            ordinary_shield = int(actor.get("faith_shield_hits_left", 0) or 0)
+        return max(0, immunity, ordinary_shield)
+    if status_key == "faith_shield":
+        if actor.get("shield_label", "\u0417\u0430\u0449\u0438\u0442\u0430") != "\u0429\u0438\u0442 \u0432\u0435\u0440\u044b":
+            return 0
+        return max(0, int(actor.get("faith_shield_hits_left", 0) or 0))
+    state_key = BATTLE_STATUS_VFX_SPECS[status_key].get("state_key")
+    if not state_key:
+        return 0
+    return max(0, int(actor.get(state_key, 0) or 0))
+
+
+def update_battle_status_vfx_clock(engine, elapsed_by_status, delta_seconds):
+    'Advance active actor/status loops and discard expired loops.'
+    active = set()
+    if engine is not None:
+        step = max(0.0, float(delta_seconds))
+        for actor_id in engine.actors:
+            for status_key in BATTLE_STATUS_VFX_SPECS:
+                if battle_status_turns_remaining(engine, actor_id, status_key) > 0:
+                    token = (actor_id, status_key)
+                    active.add(token)
+                    elapsed_by_status[token] = elapsed_by_status.get(token, 0.0) + step
+    for token in tuple(elapsed_by_status):
+        if token not in active:
+            elapsed_by_status.pop(token, None)
+
+
+def draw_battle_status_vfx(surface, engine, visual_assets, elapsed_by_status,
+                           actor_images, actor_foot_positions):
+    """Draw semantic status icons in front of every actor, floating above the head."""
+    if engine is None:
+        return
+    icon_cache = visual_assets.get("scaled_status_icons", {})
+    icon_size = 32
+    column_step = 37
+    row_step = 37
+    for actor_id, foot_position in actor_foot_positions.items():
+        actor = engine.actors.get(actor_id)
+        actor_image = actor_images.get(actor_id)
+        if not actor or not actor.get("alive", False) or actor_image is None:
+            continue
+        active_keys = [
+            key for key in BATTLE_STATUS_VFX_SPECS
+            if battle_status_turns_remaining(engine, actor_id, key) > 0
+            and key in icon_cache
+        ]
+        if not active_keys:
+            continue
+
+        foot_x, foot_y = foot_position
+        actor_rect = actor_image.get_rect(
+            midbottom=(round(foot_x), round(foot_y))
+        )
+        head_top = actor_rect.top
+        columns = min(4, len(active_keys))
+
+        for slot_index, status_key in enumerate(active_keys):
+            row_index, column_index = divmod(slot_index, columns)
+            row_start = row_index * columns
+            row_count = min(columns, len(active_keys) - row_start)
+            icon = icon_cache[status_key]
+            elapsed = max(0.0, float(elapsed_by_status.get((actor_id, status_key), 0.0)))
+            pulse = 0.5 + 0.5 * math.sin(elapsed * 3.4)
+            bob = round(math.sin(elapsed * 2.5) * 2.0)
+            alpha = int(218 + pulse * 37)
+
+            center_x = foot_x + (column_index - (row_count - 1) / 2.0) * column_step
+            center_y = head_top - 5 - icon_size / 2.0 - row_index * row_step + bob
+            icon.set_alpha(alpha)
+            icon_rect = icon.get_rect(
+                center=(round(center_x), round(center_y))
+            )
+            surface.blit(icon, icon_rect)
+            icon.set_alpha(255)
 
 
 def battle_ai_effect_for_event(actor_id, action_event):
@@ -712,11 +867,24 @@ def load_evt005_visual_assets():
 
     if len(portraits) != 9 or len(effects) != len(BATTLE_EFFECT_ATLAS_PATHS) or len(skill_icons) != 6 or len(status_icons) != 11:
         raise ValueError("Неожиданная структура визуальной библиотеки EVT005.")
+    scaled_effects = {
+        atlas_key: [
+            [fit_image(cell, 154, 132) for cell in row]
+            for row in grid
+        ]
+        for atlas_key, grid in effects.items()
+    }
+    scaled_status_icons = {
+        status_key: fit_image(icon, 34, 34)
+        for status_key, icon in status_icons.items()
+    }
     return {
         "portraits": portraits,
         "skill_icons": skill_icons,
         "status_icons": status_icons,
         "effects": effects,
+        "scaled_effects": scaled_effects,
+        "scaled_status_icons": scaled_status_icons,
     }
 
 
@@ -2614,9 +2782,50 @@ def _evt005_visual_asset_self_test():
         assert all(len(grid) == 4 and all(len(row) == 4 for row in grid)
                    for grid in assets["effects"].values())
         assert BATTLE_VFX_FRAME_COUNT == 4
-        assert abs(BATTLE_VFX_FRAME_SECONDS - 0.040) < 1e-9
-        assert 0.33 <= BATTLE_VFX_DURATION <= 0.35
+        assert set(BATTLE_ACTION_FRAME_TICKS) == set(BATTLE_EFFECT_SPECS)
+        assert len(BATTLE_ACTION_FRAME_TICKS) == 31
+        assert all(len(ticks) == 4 and all(isinstance(value, int) and value > 0 for value in ticks)
+                   for ticks in BATTLE_ACTION_FRAME_TICKS.values())
+        warrior_ticks = BATTLE_ACTION_FRAME_TICKS["warrior_strike"]
+        assert battle_vfx_frame_index(warrior_ticks, 0.0) == 0
+        assert battle_vfx_frame_index(warrior_ticks, 14.0 / FPS) == 1
+        assert battle_vfx_frame_index(warrior_ticks, 18.0 / FPS) == 2
+        assert battle_vfx_frame_index(warrior_ticks, 30.0 / FPS) == 3
         assert abs(BATTLE_VFX_FADE_SECONDS - 0.05) < 1e-9
+        assert len(assets["scaled_effects"]) == 7
+        assert all(len(grid) == 4 and all(len(row) == 4 for row in grid)
+                   for grid in assets["scaled_effects"].values())
+        assert len(BATTLE_STATUS_VFX_SPECS) == 11
+        assert len(assets["status_icons"]) == 11
+        assert len(assets["scaled_status_icons"]) == 11
+        assert set(assets["scaled_status_icons"]) == set(BATTLE_STATUS_VFX_SPECS)
+        assert all(icon.get_width() <= 34 and icon.get_height() <= 34
+                   for icon in assets["scaled_status_icons"].values())
+        status_probe = EVT005BattleEngine("Status test")
+        status_probe.actors["goblin_1"]["burn_turns"] = 2
+        status_probe.actors["goblin_1"]["poison_turns"] = 3
+        status_probe.actors["goblin_1"]["bleed_turns"] = 4
+        status_probe.actors["goblin_1"]["stun_turns"] = 1
+        status_probe.actors["goblin_1"]["hidden_turns"] = 2
+        status_probe.actors["goblin_1"]["stun_immunity_turns"] = 3
+        assert battle_status_turns_remaining(status_probe, "goblin_1", "burn") == 2
+        assert battle_status_turns_remaining(status_probe, "goblin_1", "poison") == 3
+        assert battle_status_turns_remaining(status_probe, "goblin_1", "bleed") == 4
+        assert battle_status_turns_remaining(status_probe, "goblin_1", "stun") == 1
+        assert battle_status_turns_remaining(status_probe, "goblin_1", "hidden") == 2
+        assert battle_status_turns_remaining(status_probe, "goblin_1", "shield") == 3
+        status_probe.actors["goblin_1"]["faith_shield_hits_left"] = 2
+        status_probe.actors["goblin_1"]["shield_label"] = "Щит веры"
+        assert battle_status_turns_remaining(status_probe, "goblin_1", "faith_shield") == 2
+        status_probe.taunt_turns_by_enemy["goblin_1"] = 1
+        assert battle_status_turns_remaining(status_probe, "goblin_1", "taunt") == 1
+        status_clock = {}
+        update_battle_status_vfx_clock(status_probe, status_clock, 0.1)
+        assert ("goblin_1", "burn") in status_clock
+        assert ("goblin_1", "taunt") in status_clock
+        status_probe.actors["goblin_1"]["burn_turns"] = 0
+        update_battle_status_vfx_clock(status_probe, status_clock, 0.1)
+        assert ("goblin_1", "burn") not in status_clock
         assert len(set(BATTLE_MENU_ICON_CELLS.values())) == len(BATTLE_MENU_ICON_CELLS)
         assert all(atlas_key in assets["effects"] and 0 <= row < 4
                    for atlas_key, row in BATTLE_EFFECT_SPECS.values())
@@ -2756,8 +2965,9 @@ def main():
     battle_pending_action = None
     battle_spell_flash = {
         "type": None, "row": 0, "effect_key": None, "targets": [],
-        "timer": 0.0, "duration": 0.0, "spell": "",
+        "timer": 0.0, "duration": 0.0, "spell": "", "frame_ticks": BATTLE_VFX_FALLBACK_FRAME_TICKS,
     }
+    battle_status_vfx_elapsed = {}
     battle_story_goblins_visible = False
     battle_story_bodies_visible = False
     battle_triggered = False
@@ -3172,8 +3382,9 @@ def main():
         battle_pending_action = None
         battle_spell_flash.update({
             "type": None, "row": 0, "effect_key": None, "targets": [],
-            "timer": 0.0, "duration": 0.0, "spell": "",
+            "timer": 0.0, "duration": 0.0, "spell": "", "frame_ticks": BATTLE_VFX_FALLBACK_FRAME_TICKS,
         })
+        battle_status_vfx_elapsed.clear()
         battle_ai_elapsed = 0.0
         battle_message = "Бой начался!"
         battle_message_timer = 2.0
@@ -3848,13 +4059,14 @@ def main():
 
     def set_battle_effect(effect_key, targets):
         spec = BATTLE_EFFECT_SPECS.get(effect_key)
-        if spec is None:
+        frame_ticks = BATTLE_ACTION_FRAME_TICKS.get(effect_key)
+        if spec is None or frame_ticks is None:
             return
         atlas_key, atlas_row = spec
         target_ids = [target for target in targets if target in ("player", "dinara", "goblin_1", "goblin_2")]
         if not target_ids:
             return
-        duration = BATTLE_VFX_DURATION
+        duration = sum(frame_ticks) / float(FPS)
         battle_spell_flash.update({
             "type": atlas_key,
             "row": atlas_row,
@@ -3862,9 +4074,9 @@ def main():
             "targets": target_ids,
             "timer": duration,
             "duration": duration,
+            "frame_ticks": frame_ticks,
             "spell": effect_key,
         })
-
     def handle_battle_command(command_index):
         nonlocal battle_ui_mode, battle_selected_command, battle_message, battle_message_timer
         nonlocal battle_selected_target, battle_selected_target_timer, battle_pending_action
@@ -4843,7 +5055,7 @@ def main():
         battle_pending_action = None
         battle_spell_flash.update({
             "type": None, "row": 0, "effect_key": None, "targets": [],
-            "timer": 0.0, "duration": 0.0, "spell": "",
+            "timer": 0.0, "duration": 0.0, "spell": "", "frame_ticks": BATTLE_VFX_FALLBACK_FRAME_TICKS,
         })
         battle_ai_elapsed = 0.0
         battle_message = ""
@@ -4980,6 +5192,7 @@ def main():
                     battle_selected_target = None
             if battle_spell_flash["timer"] > 0.0:
                 battle_spell_flash["timer"] = max(0.0, battle_spell_flash["timer"] - dt)
+            update_battle_status_vfx_clock(battle_engine, battle_status_vfx_elapsed, dt)
             current = battle_engine.current_actor_id if battle_engine else None
             if current in ("dinara", "goblin_1", "goblin_2"):
                 battle_ai_elapsed += dt
@@ -5956,16 +6169,32 @@ def main():
                     if enemy["alive"]:
                         draw_ground_character(frame, goblin_base_image, *enemy_slots[enemy_index])
 
+                draw_battle_status_vfx(
+                    frame, battle_engine, visual_assets, battle_status_vfx_elapsed,
+                    {
+                        "player": player_battle_image,
+                        "dinara": kitchen_dinara_image,
+                        "goblin_1": goblin_base_image,
+                        "goblin_2": goblin_base_image,
+                    },
+                    {
+                        "player": (190, 390),
+                        "dinara": (375, 390),
+                        "goblin_1": enemy_slots[0],
+                        "goblin_2": enemy_slots[1],
+                    },
+                )
                 if battle_spell_flash["timer"] > 0.0:
                     atlas_key = battle_spell_flash.get("type")
                     atlas_row = int(battle_spell_flash.get("row", 0))
-                    effect_atlas = visual_assets["effects"].get(atlas_key)
+                    effect_atlas = visual_assets["scaled_effects"].get(atlas_key)
                     if effect_atlas is not None and 0 <= atlas_row < len(effect_atlas):
                         duration = max(0.01, float(battle_spell_flash.get("duration", BATTLE_VFX_DURATION)))
-                        progress = max(0.0, min(0.999, 1.0 - battle_spell_flash["timer"] / duration))
-                        animation_frame = min(BATTLE_VFX_FRAME_COUNT - 1, int(progress * BATTLE_VFX_FRAME_COUNT))
-                        effect_source = effect_atlas[atlas_row][animation_frame]
-                        effect_sprite = fit_image(effect_source, 154, 132)
+                        elapsed = max(0.0, duration - battle_spell_flash["timer"])
+                        animation_frame = battle_vfx_frame_index(
+                            battle_spell_flash.get("frame_ticks"), elapsed
+                        )
+                        effect_sprite = effect_atlas[atlas_row][animation_frame]
                         fade = max(0.35, min(1.0, battle_spell_flash["timer"] / BATTLE_VFX_FADE_SECONDS))
                         effect_sprite.set_alpha(int(255 * fade))
                         effect_positions = {
@@ -5978,6 +6207,7 @@ def main():
                                 continue
                             effect_rect = effect_sprite.get_rect(center=effect_center)
                             frame.blit(effect_sprite, effect_rect)
+                        effect_sprite.set_alpha(255)
 
                 draw_battle_hud(frame)
                 if battle_ui_mode == "target":
