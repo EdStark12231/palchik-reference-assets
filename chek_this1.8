@@ -9,6 +9,7 @@ import pygame
 # PALCHIK — EVT_005: НАЙДИ СЛАДКИЙ РУЛЕТ
 # EVT005 Scene 14: three routes, literal emotion-sprite markers and pre-invasion cutscene
 # EVT005 Scene 14: scenario pause restoration and F2 display-name correction
+# EVT005: per-actor skill cooldowns and goblin head barks
 # EVT005 Scene 14: sequential mercenary entrance and pre-battle dialogue
 # EVT005 hotfix: independent Scene 12 props and Scene 13 class fallback
 # EVT005 Scene 13: full-size dialogue and two response branches
@@ -1103,11 +1104,8 @@ def draw_dialogue_panel(
 
     surface.blit(name_surface, (name_x, name_y))
 
-    if show_full:
-        visible = message
-    else:
-        count = visible_character_count(message, elapsed)
-        visible = message[:count]
+    count = visible_character_count(message, elapsed)
+    visible = message[:count]
 
     draw_wrapped_text(
         surface,
@@ -1542,7 +1540,7 @@ def draw_shaken_frame(screen, frame, elapsed):
 # ВЫБОР ПРИВЕТСТВИЯ
 # ============================================================
 
-def draw_greeting_choices(surface, font, selected):
+def draw_greeting_choices(surface, font, selected, elapsed):
     panel = pygame.Rect(145, 105, 670, 275)
 
     pygame.draw.rect(
@@ -1563,7 +1561,7 @@ def draw_greeting_choices(surface, font, selected):
     draw_centered_text(
         surface,
         font,
-        "ВЫБЕРИ ОТВЕТ",
+        "ВЫБЕРИ ОТВЕТ"[:visible_character_count("ВЫБЕРИ ОТВЕТ", elapsed)],
         GOLD,
         (WIDTH // 2, 137)
     )
@@ -1600,7 +1598,7 @@ def draw_greeting_choices(surface, font, selected):
         draw_centered_text(
             surface,
             font,
-            f"{index + 1}. {label}",
+            f"{index + 1}. {label}"[:visible_character_count(f"{index + 1}. {label}", elapsed)],
             TEXT_COLOR,
             (rect.centerx, rect.centery - 8)
         )
@@ -1613,7 +1611,7 @@ def draw_greeting_choices(surface, font, selected):
         draw_centered_text(
             surface,
             pygame.font.SysFont("arial", 14),
-            preview,
+            preview[:visible_character_count(preview, elapsed)],
             MUTED_COLOR,
             (rect.centerx, rect.centery + 13)
         )
@@ -1799,6 +1797,20 @@ class EVT005BattleEngine:
         "mage_utility_recovery": 820.0,
     }
 
+    # Skill cooldowns are counted in the owner's turns, not global actions.
+    # Each enemy has an independent cooldown table.
+    SKILL_COOLDOWN_TURNS = {
+        "warrior": {"circle_attack": 2, "sword_block": 1, "berserk": 3},
+        "rogue": {"fan_blades": 3, "shadow_jump": 3, "head_strike": 2},
+        "paladin": {"faith_shield": 3, "holy_prayer_single": 2, "holy_prayer_group": 3, "wrath_of_light": 3},
+        "mage": {
+            "mage_fireball": 1, "mage_flame_wave": 3, "mage_burning_mark": 2, "mage_meteor_rain": 4,
+            "mage_ice_shard": 1, "mage_frost_storm": 3, "mage_ice_chains": 2, "mage_ice_armor": 3,
+            "mage_arcane_bolt": 1, "mage_chain_lightning": 3, "mage_mana_siphon": 2, "mage_time_rift": 3,
+        },
+        "goblin": {"goblin_net": 3, "goblin_inspire": 4},
+    }
+
     def __init__(self, player_name="Воин", player_stats=None, dinara_stats=None,
                  player_skills=None, dinara_skills=None, player_class="warrior"):
         import random as _random
@@ -1895,6 +1907,7 @@ class EVT005BattleEngine:
             "toughness": float(toughness), "base_attack": float(base_attack),
             "crit_chance": 0.08, "crit_multiplier": float(crit_multiplier),
             "ready_at": 0.0, "alive": True,
+            "turn_count": 0, "skill_cooldown_ready_at": {},
             "bleed_turns": 0, "poison_turns": 0, "poison_damage": 0,
             "burn_turns": 0, "burn_damage": 0,
             "stun_turns": 0, "stun_immunity_turns": 0,
@@ -1931,6 +1944,23 @@ class EVT005BattleEngine:
     def initiative_order(self):
         living = self.living()
         return sorted(living, key=lambda aid: (self.actors[aid]["ready_at"], aid))
+
+    def skill_cooldown_remaining(self, actor_id, skill_key):
+        actor = self.actors.get(actor_id)
+        if actor is None:
+            return 0
+        ready_turn = int(actor.get("skill_cooldown_ready_at", {}).get(skill_key, 0))
+        return max(0, ready_turn - int(actor.get("turn_count", 0)))
+
+    def _start_skill_cooldown(self, actor_id, skill_key):
+        actor = self.actors[actor_id]
+        role = actor.get("role", "")
+        duration = int(self.SKILL_COOLDOWN_TURNS.get(role, {}).get(skill_key, 0))
+        if duration > 0:
+            actor.setdefault("skill_cooldown_ready_at", {})[skill_key] = (
+                int(actor.get("turn_count", 0)) + duration + 1
+            )
+        return duration
 
     def _advance_clock(self, target_time):
         delta = max(0.0, target_time - self.clock)
@@ -2082,6 +2112,7 @@ class EVT005BattleEngine:
             actor_id = order[0]
             actor = self.actors[actor_id]
             self._advance_clock(actor["ready_at"])
+            actor["turn_count"] = int(actor.get("turn_count", 0)) + 1
             if actor.get("faith_shield_hits_left", 0) <= 0:
                 actor["physical_guard"] = 0.0
                 actor["magic_guard"] = 0.0
@@ -2250,7 +2281,8 @@ class EVT005BattleEngine:
         actor_id = "player"
         actor = self.actors[actor_id]
         cost = 30
-        if self.current_actor_id != actor_id or actor["stamina"] < cost:
+        if (self.current_actor_id != actor_id or actor["stamina"] < cost
+                or self.skill_cooldown_remaining(actor_id, "fan_blades") > 0):
             return False
         actor["stamina"] -= cost
         rank = int(actor.get("skill_ranks", {}).get("Веер клинков", 1))
@@ -2266,6 +2298,7 @@ class EVT005BattleEngine:
             if self.result:
                 break
         self.last_action_event = {"kind": "fan_blades", "attacker": actor_id, "hits": hits}
+        self._start_skill_cooldown(actor_id, "fan_blades")
         self._finish_action(actor_id, self.balance["circle_recovery"])
         return True
 
@@ -2273,12 +2306,14 @@ class EVT005BattleEngine:
         actor_id = "player"
         actor = self.actors[actor_id]
         cost = 22
-        if self.current_actor_id != actor_id or actor["stamina"] < cost:
+        if (self.current_actor_id != actor_id or actor["stamina"] < cost
+                or self.skill_cooldown_remaining(actor_id, "shadow_jump") > 0):
             return False
         actor["stamina"] -= cost
         rank = int(actor.get("skill_ranks", {}).get("Прыжок в тень", 1))
         actor["hidden_turns"] = 2 + max(0, rank - 1)
         self.last_action_event = {"kind": "stealth", "actor": actor_id, "turns": actor["hidden_turns"]}
+        self._start_skill_cooldown(actor_id, "shadow_jump")
         self._finish_action(actor_id, self.balance["block_recovery"])
         return True
 
@@ -2286,7 +2321,9 @@ class EVT005BattleEngine:
         actor_id = "player"
         actor = self.actors[actor_id]
         cost = 24
-        if self.current_actor_id != actor_id or actor["stamina"] < cost or not self.alive(target_id) or self.actors[target_id]["team"] != "enemy":
+        if (self.current_actor_id != actor_id or actor["stamina"] < cost
+                or self.skill_cooldown_remaining(actor_id, "head_strike") > 0
+                or not self.alive(target_id) or self.actors[target_id]["team"] != "enemy"):
             return False
         actor["stamina"] -= cost
         rank = int(actor.get("skill_ranks", {}).get("Удар по голове", 1))
@@ -2295,6 +2332,7 @@ class EVT005BattleEngine:
         stunned = bool(result["damage"]) and self._apply_stun(target_id, 1 + (1 if rank >= 3 else 0))
         self.last_action_event = {"kind": "head_strike", "attacker": actor_id, "target": target_id,
                                   "damage": result["damage"], "stunned": stunned, "dodged": result["dodged"]}
+        self._start_skill_cooldown(actor_id, "head_strike")
         self._finish_action(actor_id, self.balance["goblin_net_recovery"])
         return True
 
@@ -2303,7 +2341,8 @@ class EVT005BattleEngine:
         actor_id = "player"
         actor = self.actors[actor_id]
         cost = self.balance["paladin_faith_shield_mp"]
-        if self.player_class != "paladin" or self.current_actor_id != actor_id or actor["mp"] < cost:
+        if (self.player_class != "paladin" or self.current_actor_id != actor_id
+                or actor["mp"] < cost or self.skill_cooldown_remaining(actor_id, "faith_shield") > 0):
             return False
         rank = int(actor.get("skill_ranks", {}).get("Щит веры", 1))
         guard = min(0.85, 0.55 + max(0, rank - 1) * 0.10)
@@ -2317,6 +2356,7 @@ class EVT005BattleEngine:
             "physical_guard": guard, "magic_guard": guard,
             "hits_left": actor["faith_shield_hits_left"],
         }
+        self._start_skill_cooldown(actor_id, "faith_shield")
         self._finish_action(actor_id, self.balance["paladin_faith_shield_recovery"])
         return True
 
@@ -2326,6 +2366,9 @@ class EVT005BattleEngine:
         if self.player_class != "paladin" or self.current_actor_id != actor_id:
             return False
         rank = int(actor.get("skill_ranks", {}).get("Святая молитва", 1))
+        cooldown_key = "holy_prayer_group" if group else "holy_prayer_single"
+        if self.skill_cooldown_remaining(actor_id, cooldown_key) > 0:
+            return False
         if group:
             cost = self.balance["paladin_holy_prayer_group_mp"]
             heal_percent = 0.18 + max(0, rank - 1) * 0.04
@@ -2357,6 +2400,7 @@ class EVT005BattleEngine:
         }
         recovery = (self.balance["paladin_group_prayer_recovery"] if group
                     else self.balance["paladin_holy_prayer_recovery"])
+        self._start_skill_cooldown(actor_id, cooldown_key)
         self._finish_action(actor_id, recovery)
         return True
 
@@ -2364,7 +2408,8 @@ class EVT005BattleEngine:
         actor_id = "player"
         actor = self.actors[actor_id]
         cost = self.balance["paladin_wrath_mp"]
-        if self.player_class != "paladin" or self.current_actor_id != actor_id or actor["mp"] < cost:
+        if (self.player_class != "paladin" or self.current_actor_id != actor_id
+                or actor["mp"] < cost or self.skill_cooldown_remaining(actor_id, "wrath_of_light") > 0):
             return False
         enemies = self.living("enemy")
         if not enemies:
@@ -2379,6 +2424,7 @@ class EVT005BattleEngine:
             "kind": "wrath_of_light", "actor": actor_id,
             "targets": list(enemies), "duration": duration,
         }
+        self._start_skill_cooldown(actor_id, "wrath_of_light")
         self._finish_action(actor_id, self.balance["paladin_wrath_recovery"])
         return True
 
@@ -2408,6 +2454,9 @@ class EVT005BattleEngine:
         }
         spell = spells.get(spell_key)
         if spell is None:
+            return False
+        cooldown_key = f"mage_{spell_key}"
+        if self.skill_cooldown_remaining(actor_id, cooldown_key) > 0:
             return False
         cost = self.balance[spell["cost"]]
         if actor["mp"] < cost:
@@ -2476,13 +2525,15 @@ class EVT005BattleEngine:
                 "damage_type": spell["type"],
             }
 
+        self._start_skill_cooldown(actor_id, cooldown_key)
         self._finish_action(actor_id, self.balance[spell["recovery"]])
         return True
 
     def player_circle_attack(self):
         actor_id = "player"
         cost = self.balance["circle_attack_stamina"]
-        if self.current_actor_id != actor_id or self.actors[actor_id]["stamina"] < cost:
+        if (self.current_actor_id != actor_id or self.actors[actor_id]["stamina"] < cost
+                or self.skill_cooldown_remaining(actor_id, "circle_attack") > 0):
             return False
         self.actors[actor_id]["stamina"] -= cost
         targets = self.living("enemy")
@@ -2495,6 +2546,7 @@ class EVT005BattleEngine:
             result = self._damage(actor_id, target_id, self._physical_attack_value(actor_id, circle_coefficient, "Круговая атака"))
             damage_results.append({"target": target_id, "damage": result["damage"], "critical": result["critical"], "dodged": result["dodged"]})
         self.last_action_event = {"kind": "aoe", "attacker": actor_id, "hits": damage_results}
+        self._start_skill_cooldown(actor_id, "circle_attack")
         if self.actors[actor_id]["berserk_attacks_left"] > 0:
             self.actors[actor_id]["berserk_attacks_left"] -= 1
             if self.actors[actor_id]["berserk_attacks_left"] == 0:
@@ -2507,7 +2559,8 @@ class EVT005BattleEngine:
     def player_sword_block(self):
         actor_id = "player"
         cost = self.balance["sword_block_stamina"]
-        if self.current_actor_id != actor_id or self.actors[actor_id]["stamina"] < cost:
+        if (self.current_actor_id != actor_id or self.actors[actor_id]["stamina"] < cost
+                or self.skill_cooldown_remaining(actor_id, "sword_block") > 0):
             return False
         actor = self.actors[actor_id]
         actor["stamina"] -= cost
@@ -2515,6 +2568,7 @@ class EVT005BattleEngine:
         block_value = min(0.85, 0.70 + max(0, block_rank - 1) * 0.05)
         actor["physical_guard"] = block_value
         self.last_action_event = {"kind": "block", "actor": actor_id, "physical_guard": block_value}
+        self._start_skill_cooldown(actor_id, "sword_block")
         self._finish_action(actor_id, self.balance["block_recovery"])
         return True
 
@@ -2524,6 +2578,8 @@ class EVT005BattleEngine:
         if self.current_actor_id != actor_id:
             return False
         if actor["hp"] > actor["max_hp"] * 0.25:
+            return False
+        if self.skill_cooldown_remaining(actor_id, "berserk") > 0:
             return False
         cost = self.balance["berserk_stamina"]
         if actor["stamina"] < cost:
@@ -2536,6 +2592,7 @@ class EVT005BattleEngine:
         actor["crit_multiplier_buff"] = self.balance["berserk_crit_multiplier_bonus"] + rank_bonus * 0.15
         actor["berserk_attacks_left"] = self.balance["berserk_attack_charges"]
         self.last_action_event = {"kind": "berserk", "actor": actor_id}
+        self._start_skill_cooldown(actor_id, "berserk")
         self._finish_action(actor_id, self.balance["berserk_recovery"], extra_turn=True)
         return True
 
@@ -2646,7 +2703,9 @@ class EVT005BattleEngine:
             self.actors[aid]["hp"] / self.actors[aid]["max_hp"] <= 0.55
             for aid in self.living("enemy")
         )
-        if self_or_ally and (enemy_has_stun or recently_stunned or wounded_goblin) and self.random.random() < 0.25:
+        if (self_or_ally and self.skill_cooldown_remaining(actor_id, "goblin_inspire") <= 0
+                and (enemy_has_stun or recently_stunned or wounded_goblin)
+                and self.random.random() < 0.25):
             chosen = min(
                 self_or_ally,
                 key=lambda aid: self.actors[aid]["hp"] / self.actors[aid]["max_hp"] + self.random.random() * 0.1,
@@ -2657,6 +2716,7 @@ class EVT005BattleEngine:
             self.actors[chosen]["stun_immunity_turns"] = duration + (1 if chosen == actor_id else 0)
             self.last_action_event = {"kind": "inspire", "actor": actor_id, "target": chosen}
             self.log.append(f"{actor['name']} использует «Воодушевление» на {self.actors[chosen]['name']}.")
+            self._start_skill_cooldown(actor_id, "goblin_inspire")
             self._finish_action(actor_id, self.balance["goblin_inspire_recovery"])
             return True
 
@@ -2665,7 +2725,9 @@ class EVT005BattleEngine:
             if self.actors[aid]["stun_immunity_turns"] <= 0
             and self.actors[aid]["stun_turns"] <= 0
         ]
-        use_net = bool(valid_net_targets) and self.random.random() < 0.30
+        use_net = (bool(valid_net_targets)
+                   and self.skill_cooldown_remaining(actor_id, "goblin_net") <= 0
+                   and self.random.random() < 0.30)
         if use_net:
             multi = len(valid_net_targets) > 1 and self.random.random() < self.balance["net_multi_target_chance"]
             selected = valid_net_targets if multi else [
@@ -2679,6 +2741,7 @@ class EVT005BattleEngine:
                 names = ", ".join(self.actors[aid]["name"] for aid in landed)
                 self.last_action_event = {"kind": "net", "actor": actor_id, "targets": landed}
                 self.log.append(f"{actor['name']} использует «Лови их!» — сеть накрывает: {names}.")
+                self._start_skill_cooldown(actor_id, "goblin_net")
                 self._finish_action(actor_id, self.balance["goblin_net_recovery"])
                 return True
 
@@ -2723,6 +2786,9 @@ class EVT005BattleEngine:
                 "stun_turns": actor["stun_turns"],
                 "stun_immunity_turns": actor["stun_immunity_turns"],
                 "ready_at": actor["ready_at"],
+                "turn_count": actor.get("turn_count", 0),
+                "skill_cooldowns": {key: self.skill_cooldown_remaining(actor_id, key)
+                                    for key in actor.get("skill_cooldown_ready_at", {})},
             }
             for actor_id, actor in self.actors.items()
         }
@@ -2843,6 +2909,32 @@ def _evt005_battle_self_test():
     assert engine.goblin_ai_action("goblin_1")
     assert engine.actors["goblin_1"]["stun_immunity_turns"] == 3
     assert not engine._apply_stun("goblin_1", 2)
+
+    # Cooldowns are per actor and advance only on that actor's own turns.
+    engine = EVT005BattleEngine("Тестовый воин", player_class="warrior")
+    player = engine.actors["player"]
+    player["turn_count"] = 1
+    engine._start_skill_cooldown("player", "circle_attack")
+    assert engine.skill_cooldown_remaining("player", "circle_attack") == 3
+    engine.current_actor_id = "player"
+    assert not engine.player_circle_attack()
+    player["turn_count"] = 2
+    assert engine.skill_cooldown_remaining("player", "circle_attack") == 2
+    player["turn_count"] = 3
+    assert engine.skill_cooldown_remaining("player", "circle_attack") == 1
+    player["turn_count"] = 4
+    assert engine.skill_cooldown_remaining("player", "circle_attack") == 0
+
+    engine = EVT005BattleEngine("Тестовый воин")
+    engine.actors["goblin_1"]["turn_count"] = 1
+    engine._start_skill_cooldown("goblin_1", "goblin_net")
+    assert engine.skill_cooldown_remaining("goblin_1", "goblin_net") > 0
+    assert engine.skill_cooldown_remaining("goblin_2", "goblin_net") == 0
+    engine.current_actor_id = "goblin_1"
+    engine.actors["goblin_1"]["hp"] = engine.actors["goblin_1"]["max_hp"]
+    engine._start_skill_cooldown("goblin_1", "goblin_inspire")
+    assert engine.goblin_ai_action("goblin_1")
+    assert engine.last_action_event["kind"] == "attack"
 
     return True
 
@@ -3036,6 +3128,7 @@ def main():
     battle_ai_elapsed = 0.0
     battle_message = ""
     battle_message_timer = 0.0
+    battle_goblin_bark = {"actor_id": None, "text": "", "timer": 0.0}
     battle_ui_mode = "commands"
     battle_selected_command = 0
     battle_selected_skill = 0
@@ -3474,15 +3567,16 @@ def main():
 
     def start_battle():
         nonlocal battle_engine, battle_phase, battle_ai_elapsed
-        nonlocal battle_message, battle_message_timer, battle_ui_mode
+        nonlocal battle_message, battle_message_timer, battle_ui_mode, battle_goblin_bark
         nonlocal battle_round, battle_turn_owner, battle_selected_target
         nonlocal battle_selected_target_timer, battle_pending_action
-        nonlocal stage, battle_story_goblins_visible
+        nonlocal stage, battle_story_goblins_visible, dialogue_elapsed
         class_name = selected_class_data.get("name") if selected_class_data else ""
         class_key = {"ВОИН": "warrior", "ПЛУТ": "rogue", "ПАЛАДИН": "paladin", "МАГ": "mage"}.get(class_name)
         if class_key is None:
             battle_message = "Не удалось определить боевой класс."
             battle_message_timer = 8.0
+            dialogue_elapsed = 0.0
             stage = "battle_class_notice"
             return
         ensure_player_class_progression(class_name)
@@ -3509,6 +3603,7 @@ def main():
         battle_ai_elapsed = 0.0
         battle_message = "Бой начался!"
         battle_message_timer = 2.0
+        battle_goblin_bark.update({"actor_id": None, "text": "", "timer": 0.0})
         battle_ui_mode = "commands"
         battle_story_goblins_visible = True
         stage = "battle"
@@ -4155,6 +4250,32 @@ def main():
             return ["Лечить героя", "Лечить Динару", "Назад"]
         return ["Назад"]
 
+    def battle_menu_cooldown_key(label):
+        return {
+            "Круговая атака": "circle_attack",
+            "Блок мечом": "sword_block",
+            "Берсерк": "berserk",
+            "Веер клинков": "fan_blades",
+            "Прыжок в тень": "shadow_jump",
+            "Удар по голове": "head_strike",
+            "Щит веры": "faith_shield",
+            "Святая молитва — цель": "holy_prayer_single",
+            "Святая молитва — группа": "holy_prayer_group",
+            "Гнев света": "wrath_of_light",
+            "Огненный шар": "mage_fireball",
+            "Пылающая волна": "mage_flame_wave",
+            "Клеймо пламени": "mage_burning_mark",
+            "Метеоритный дождь": "mage_meteor_rain",
+            "Ледяная стрела": "mage_ice_shard",
+            "Ледяной шторм": "mage_frost_storm",
+            "Ледяные оковы": "mage_ice_chains",
+            "Ледяная броня": "mage_ice_armor",
+            "Арканический разряд": "mage_arcane_bolt",
+            "Цепная молния": "mage_chain_lightning",
+            "Похищение маны": "mage_mana_siphon",
+            "Временной разлом": "mage_time_rift",
+        }.get(label)
+
     def battle_menu_rects(mode=None):
         mode = mode or battle_ui_mode
         labels = battle_menu_labels(mode)
@@ -4297,6 +4418,32 @@ def main():
         hearts("goblin_1", (660, 94), "ГОБЛИН 1")
         hearts("goblin_2", (840, 94), "ГОБЛИН 2")
 
+        if battle_goblin_bark["timer"] > 0.0 and battle_goblin_bark["text"]:
+            bark_slots = {"goblin_1": (690, 390), "goblin_2": (845, 390)}
+            bark_actor_id = battle_goblin_bark["actor_id"]
+            bark_foot = bark_slots.get(bark_actor_id)
+            if bark_foot is not None and battle_engine.actors.get(bark_actor_id, {}).get("alive", False):
+                bark_sprite_rect = goblin_base_image.get_rect(midbottom=bark_foot)
+                bark_lines = wrap_text(tooltip_font, battle_goblin_bark["text"], 194)
+                bark_line_surfaces = [tooltip_font.render(line, True, (28, 31, 38)) for line in bark_lines]
+                bark_width = min(218, max(108, max((line.get_width() for line in bark_line_surfaces), default=90) + 18))
+                bark_height = sum(line.get_height() for line in bark_line_surfaces) + max(0, len(bark_line_surfaces) - 1) * 1 + 12
+                bark_rect = pygame.Rect(0, 0, bark_width, bark_height)
+                bark_rect.midbottom = (bark_sprite_rect.centerx, bark_sprite_rect.top - 4)
+                bark_rect.clamp_ip(pygame.Rect(6, 145, WIDTH - 12, HEIGHT - 151))
+                pygame.draw.polygon(
+                    surface, (238, 231, 211),
+                    [(bark_rect.centerx - 6, bark_rect.bottom - 2),
+                     (bark_rect.centerx + 6, bark_rect.bottom - 2),
+                     (bark_rect.centerx, bark_rect.bottom + 7)],
+                )
+                pygame.draw.rect(surface, (238, 231, 211), bark_rect, border_radius=5)
+                pygame.draw.rect(surface, (72, 66, 55), bark_rect, 1, border_radius=5)
+                text_y = bark_rect.y + 6
+                for bark_line in bark_line_surfaces:
+                    surface.blit(bark_line, bark_line.get_rect(center=(bark_rect.centerx, text_y + bark_line.get_height() // 2)))
+                    text_y += bark_line.get_height() + 1
+
         if battle_message_timer > 0.0 and battle_message:
             msg = small_font.render(battle_message, True, GOLD)
             msg_rect = msg.get_rect(center=(WIDTH // 2, 278))
@@ -4311,9 +4458,17 @@ def main():
             labels = battle_menu_labels()
             rects = battle_menu_rects()
             for i, (label, rect) in enumerate(zip(labels, rects)):
-                pygame.draw.rect(surface, (37, 46, 62), rect, border_radius=5)
+                cooldown_key = battle_menu_cooldown_key(label)
+                cooldown_left = (
+                    battle_engine.skill_cooldown_remaining("player", cooldown_key)
+                    if cooldown_key else 0
+                )
+                cooling = cooldown_left > 0
+                button_fill = (25, 31, 43) if cooling else (37, 46, 62)
+                pygame.draw.rect(surface, button_fill, rect, border_radius=5)
                 selected = i == battle_selected_command
-                pygame.draw.rect(surface, GOLD if selected else PANEL_INNER_BORDER,
+                button_border = MUTED_COLOR if cooling else (GOLD if selected else PANEL_INNER_BORDER)
+                pygame.draw.rect(surface, button_border,
                                  rect, 2 if selected else 1, border_radius=5)
                 icon_cell = BATTLE_MENU_ICON_CELLS.get(label)
                 custom_icon = visual_assets["menu_custom_icons"].get(label)
@@ -4325,11 +4480,16 @@ def main():
                     else:
                         menu_icon = custom_icon
                     surface.blit(menu_icon, (rect.x + 8, rect.centery - menu_icon.get_height() // 2))
-                    label_s = tooltip_font.render(label, True, TEXT_COLOR)
-                    surface.blit(label_s, label_s.get_rect(center=(rect.centerx + 14, rect.centery)))
+                    label_s = tooltip_font.render(label, True, MUTED_COLOR if cooling else TEXT_COLOR)
+                    label_y = rect.centery - (7 if cooling else 0)
+                    surface.blit(label_s, label_s.get_rect(center=(rect.centerx + 14, label_y)))
                 else:
-                    label_s = tooltip_font.render(label, True, TEXT_COLOR)
-                    surface.blit(label_s, label_s.get_rect(center=rect.center))
+                    label_s = tooltip_font.render(label, True, MUTED_COLOR if cooling else TEXT_COLOR)
+                    label_y = rect.centery - (7 if cooling else 0)
+                    surface.blit(label_s, label_s.get_rect(center=(rect.centerx, label_y)))
+                if cooling:
+                    cooldown_s = small_font.render(f"КД: {cooldown_left}", True, MUTED_COLOR)
+                    surface.blit(cooldown_s, cooldown_s.get_rect(center=(rect.centerx + (14 if icon_cell is not None or custom_icon is not None else 0), rect.bottom - 9)))
         if battle_ui_mode == "target":
             for i, (label, rect) in enumerate(zip(battle_menu_labels(), battle_menu_rects())):
                 if i == len(battle_menu_labels()) - 1:
@@ -4376,6 +4536,16 @@ def main():
         if battle_engine is None or battle_engine.current_actor_id != "player":
             return
         player_class = battle_engine.player_class
+        current_labels = battle_menu_labels()
+        if 0 <= command_index < len(current_labels):
+            cooldown_key = battle_menu_cooldown_key(current_labels[command_index])
+            if cooldown_key:
+                cooldown_left = battle_engine.skill_cooldown_remaining("player", cooldown_key)
+                if cooldown_left > 0:
+                    cooldown_word = "ход" if cooldown_left == 1 else ("хода" if 2 <= cooldown_left <= 4 else "ходов")
+                    battle_message = f"Способность на перезарядке: {cooldown_left} {cooldown_word}."
+                    battle_message_timer = 1.3
+                    return
 
         def show_result(success, success_text, fail_text="Недостаточно ресурса для способности."):
             nonlocal battle_ui_mode, battle_selected_command, battle_message, battle_message_timer
@@ -5316,7 +5486,7 @@ def main():
             scene13_choice_index = 0
         else:
             scene13_last_line = scene13_lines[-1]
-            scene13_elapsed = text_duration(scene13_last_line["text"]) + 1.0
+            scene13_elapsed = 0.0
             scene13_phase = "end"
             stage = "scene13_end"
 
@@ -5381,7 +5551,7 @@ def main():
         nonlocal scene14_pause_remaining, scene14_fade_elapsed
         nonlocal scene14_fade_duration, scene14_fade_mode
         nonlocal scene14_screen_black_alpha, scene14_timer_remaining, stage
-        nonlocal scene14_choice_index, scene14_completed
+        nonlocal scene14_choice_index, scene14_completed, scene14_elapsed
         nonlocal scene14_enemy_count, scene14_enemy_spawn_index
         nonlocal scene14_enemy_spawn_elapsed, scene14_enemy_spawn_duration
 
@@ -5395,6 +5565,7 @@ def main():
                 continue
             if kind == "choice":
                 scene14_current_line = None
+                scene14_elapsed = 0.0
                 scene14_choice_index = 0
                 stage = "scene14_choice"
                 return
@@ -5416,6 +5587,7 @@ def main():
                 return
             if kind == "wise_timer":
                 scene14_current_line = None
+                scene14_elapsed = 0.0
                 scene14_timer_remaining = max(1.0, float(event.get("seconds", 3600.0)))
                 stage = "scene14_wise_timer"
                 return
@@ -5867,8 +6039,12 @@ def main():
         print("[EVT005] Scene 14 is complete. Scene 15 barbarian sprites and battle are next.")
 
     def finish_scene13():
-        nonlocal stage, scene13_completed
+        nonlocal stage, scene13_completed, scene13_elapsed
         nonlocal kitchen_notice, kitchen_notice_timer
+
+        if scene13_last_line is not None and visible_character_count(scene13_last_line["text"], scene13_elapsed) < len(scene13_last_line["text"]):
+            scene13_elapsed = text_duration(scene13_last_line["text"]) + 1.0
+            return
 
         scene13_completed = True
         begin_scene14()
@@ -5999,7 +6175,7 @@ def main():
         nonlocal battle_engine, battle_phase, battle_turn_owner, battle_round
         nonlocal battle_selected_target, battle_ai_elapsed, battle_message
         nonlocal battle_selected_target_timer, battle_pending_action
-        nonlocal battle_message_timer, battle_ui_mode, battle_selected_command
+        nonlocal battle_message_timer, battle_ui_mode, battle_selected_command, battle_goblin_bark
         nonlocal battle_story_goblins_visible, battle_story_bodies_visible
         nonlocal battle_triggered, story_nodes, story_index, story_elapsed
         nonlocal story_next_action, story_choice_index, story_emotion
@@ -6071,6 +6247,7 @@ def main():
         battle_ai_elapsed = 0.0
         battle_message = ""
         battle_message_timer = 0.0
+        battle_goblin_bark.update({"actor_id": None, "text": "", "timer": 0.0})
         battle_ui_mode = "commands"
         battle_selected_command = 0
         battle_story_goblins_visible = False
@@ -6181,20 +6358,23 @@ def main():
 
         elif stage in (
             "dinara_dialogue",
+            "name_input",
             "name_introduction",
+            "greeting",
             "after_greeting",
             "class_dialogue",
             "class_confirmed",
+            "battle_class_notice",
         ):
             dialogue_elapsed += dt
 
         elif stage == "kitchen_dialogue":
             kitchen_dialogue_elapsed += dt
 
-        elif stage == "scene13_dialogue":
+        elif stage in ("scene13_dialogue", "scene13_choice", "scene13_end"):
             scene13_elapsed += dt
 
-        elif stage == "scene14_dialogue":
+        elif stage in ("scene14_dialogue", "scene14_choice"):
             scene14_elapsed += dt
         elif stage == "scene14_pause":
             scene14_pause_remaining = max(0.0, scene14_pause_remaining - dt)
@@ -6212,6 +6392,7 @@ def main():
                 scene14_event_index += 1
                 scene14_enter_next_event()
         elif stage == "scene14_wise_timer":
+            scene14_elapsed += dt
             scene14_timer_remaining = max(0.0, scene14_timer_remaining - dt)
             if scene14_timer_remaining <= 0.0:
                 scene14_event_index += 1
@@ -6226,6 +6407,10 @@ def main():
             story_elapsed += dt
 
         elif stage == "battle":
+            if battle_goblin_bark["timer"] > 0.0:
+                battle_goblin_bark["timer"] = max(0.0, battle_goblin_bark["timer"] - dt)
+                if battle_goblin_bark["timer"] <= 0.0:
+                    battle_goblin_bark.update({"actor_id": None, "text": "", "timer": 0.0})
             if battle_message_timer > 0.0:
                 battle_message_timer = max(0.0, battle_message_timer - dt)
             if battle_selected_target_timer > 0.0:
@@ -6252,12 +6437,20 @@ def main():
                         set_battle_effect(ai_visual[0], ai_visual[1])
                     battle_message = ""
                     if actor_before in ("goblin_1", "goblin_2"):
+                        goblin_bark_text = ""
                         if action_event.get("kind") == "attack":
-                            battle_message = random.choice(GOBLIN_ATTACK_LINES)
+                            goblin_bark_text = random.choice(GOBLIN_ATTACK_LINES)
                         elif action_event.get("kind") == "net":
-                            battle_message = "Лови их! Сеть летит в цель!"
+                            goblin_bark_text = "Лови их! Сеть летит в цель!"
                         elif action_event.get("kind") == "inspire":
-                            battle_message = "Воодушевление! Гоблин защищён от стана."
+                            goblin_bark_text = "Воодушевление! Гоблин защищён от стана."
+                        if goblin_bark_text:
+                            battle_goblin_bark.update({
+                                "actor_id": actor_before,
+                                "text": goblin_bark_text,
+                                "timer": 1.2,
+                            })
+                        battle_message_timer = 0.0
                     elif actor_before == "dinara":
                         if action_event.get("kind") == "attack":
                             battle_message = "Динара атакует скалкой!"
@@ -6265,9 +6458,9 @@ def main():
                             battle_message = f"Динара использовала зелье: +{action_event.get('amount', 0)} HP."
                         elif action_event.get("kind") == "defend":
                             battle_message = "Динара прикрывается."
-                    if not battle_message:
-                        battle_message = "Противник завершил действие."
-                    battle_message_timer = 1.2
+                        if not battle_message:
+                            battle_message = "Динара завершила действие."
+                        battle_message_timer = 1.2
                     if battle_engine.result:
                         finish_battle(battle_engine.result)
 
@@ -7390,7 +7583,7 @@ def main():
                     message_font,
                     "Игрок",
                     "Меня зовут...",
-                    99999.0,
+                    dialogue_elapsed,
                     allow_continue=False,
                     show_full=True
                 )
@@ -7444,14 +7637,15 @@ def main():
                     message_font,
                     "Динара",
                     "Ну что, как тебе моё имя?",
-                    99999.0,
+                    dialogue_elapsed,
                     show_full=True
                 )
 
                 draw_greeting_choices(
                     frame,
                     small_font,
-                    greeting_index
+                    greeting_index,
+                    dialogue_elapsed
                 )
 
             # Обычные диалоги, включая class_confirmed.
@@ -7524,14 +7718,14 @@ def main():
                     draw_dialogue_panel(
                         frame, speaker_font, message_font,
                         node.get("speaker", "Игрок"), node.get("text", "Выберите ответ"),
-                        99999.0, show_full=True,
+                        story_elapsed, show_full=True,
                     )
                     for choice_i, option in enumerate(node.get("options", [])):
                         rect = pygame.Rect(115, 185 + choice_i * 58, 730, 48)
                         selected = choice_i == story_choice_index
                         pygame.draw.rect(frame, (80, 68, 45) if selected else (30, 39, 55), rect, border_radius=5)
                         pygame.draw.rect(frame, GOLD if selected else PANEL_INNER_BORDER, rect, 2 if selected else 1, border_radius=5)
-                        label = small_font.render(f"{choice_i + 1}. {option['label']}", True, TEXT_COLOR)
+                        label = small_font.render(f"{choice_i + 1}. {option['label']}"[:visible_character_count(f"{choice_i + 1}. {option['label']}", story_elapsed)], True, TEXT_COLOR)
                         frame.blit(label, label.get_rect(midleft=(rect.x + 12, rect.centery)))
                 elif node.get("kind") == "pause":
                     pass
@@ -7692,7 +7886,7 @@ def main():
             draw_ground_character(frame, kitchen_dinara_image, 405, 390)
             draw_dialogue_panel(
                 frame, speaker_font, message_font, "Система",
-                battle_message, 99999.0, show_full=True,
+                battle_message, dialogue_elapsed, show_full=True,
             )
             draw_centered_text(frame, small_font, "ENTER / ЛКМ — перезапустить событие и выбрать ВОИНА", GOLD, (WIDTH // 2, 330))
 
@@ -7768,7 +7962,7 @@ def main():
                     message_font,
                     "Рассказчик",
                     "Как вы ответите Динаре?",
-                    99999.0,
+                    scene13_elapsed,
                     show_full=True,
                 )
                 scene13_choice_labels = (
@@ -7784,7 +7978,7 @@ def main():
                     selected_border = GOLD if scene13_option_index == scene13_choice_index else PANEL_INNER_BORDER
                     pygame.draw.rect(frame, selected_fill, scene13_option_rect, border_radius=6)
                     pygame.draw.rect(frame, selected_border, scene13_option_rect, width=2, border_radius=6)
-                    scene13_wrapped = wrap_text(small_font, scene13_option_label, scene13_option_rect.width - 34)
+                    scene13_wrapped = wrap_text(small_font, scene13_option_label[:visible_character_count(scene13_option_label, scene13_elapsed)], scene13_option_rect.width - 34)
                     scene13_text_y = scene13_option_rect.y + 12
                     for scene13_text_line in scene13_wrapped:
                         scene13_rendered = small_font.render(scene13_text_line, True, TEXT_COLOR)
@@ -7838,7 +8032,7 @@ def main():
                 draw_dialogue_panel(
                     frame, speaker_font, message_font,
                     "Рассказчик", "Вам предстоит сделать выбор. Кто же достоин вашего внимания? Отвечайте мудро, ибо это выбор всей вашей жизни...",
-                    99999.0, show_full=True, allow_continue=False,
+                    scene14_elapsed, show_full=True, allow_continue=False,
                 )
                 labels = [
                     "Моё сердце принадлежит Динаре..",
@@ -7854,7 +8048,7 @@ def main():
                     border = GOLD if i == scene14_choice_index else PANEL_INNER_BORDER
                     pygame.draw.rect(frame, fill, rect, border_radius=5)
                     pygame.draw.rect(frame, border, rect, width=2, border_radius=5)
-                    wrapped = wrap_text(small_font, label, rect.width - 30)
+                    wrapped = wrap_text(small_font, label[:visible_character_count(label, scene14_elapsed)], rect.width - 30)
                     line_height = small_font.get_height() + 1
                     block_height = len(wrapped) * line_height
                     line_y = rect.centery - block_height // 2
@@ -7867,7 +8061,7 @@ def main():
                 draw_dialogue_panel(
                     frame, speaker_font, message_font,
                     "Рассказчик", "Вы наслаждаетесь своим выбором. Время ещё не истекло.",
-                    99999.0, show_full=True, allow_continue=False,
+                    scene14_elapsed, show_full=True, allow_continue=False,
                 )
                 remaining = max(0, int(scene14_timer_remaining))
                 minutes, seconds = divmod(remaining, 60)
@@ -7878,13 +8072,22 @@ def main():
                     frame, speaker_font, message_font,
                     scene14_current_line["speaker"],
                     scene14_current_line["text"],
-                    99999.0, show_full=True, allow_continue=False,
+                    scene14_elapsed, show_full=True, allow_continue=False,
                 )
 
             if stage == "scene14_fade" or scene14_screen_black_alpha > 0:
                 overlay = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
                 overlay.fill((0, 0, 0, max(0, min(255, scene14_screen_black_alpha))))
                 frame.blit(overlay, (0, 0))
+                if scene14_screen_black_alpha >= 240 and stage in ("scene14_dialogue", "scene14_pause") and scene14_current_line is not None:
+                    closed_eye_elapsed = scene14_elapsed if stage == "scene14_dialogue" else text_duration(scene14_current_line["text"]) + 1.0
+                    draw_dialogue_panel(
+                        frame, speaker_font, message_font,
+                        scene14_current_line["speaker"],
+                        scene14_current_line["text"],
+                        closed_eye_elapsed,
+                        allow_continue=False,
+                    )
 
         elif stage in ("kitchen_scene", "kitchen_dialogue"):
 
