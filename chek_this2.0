@@ -3501,6 +3501,20 @@ def _evt005_battle_self_test():
     turn_hud = pygame.Rect(960 - 202, 12, 190, 42)
     assert not potion_hud.colliderect(turn_hud)
 
+    # Reference HUD geometry: top strip and bottom prompt stay inside the combat viewport.
+    hud_party = pygame.Rect(12, 12, 330, 78)
+    hud_potion = pygame.Rect(350, 24, 72, 32)
+    hud_turn = pygame.Rect(430, 18, 128, 44)
+    hud_enemy_1 = pygame.Rect(568, 14, 184, 48)
+    hud_enemy_2 = pygame.Rect(760, 14, 188, 48)
+    hud_prompt = pygame.Rect(18, 576 - 54, 960 - 36, 38)
+    hud_rects = (hud_party, hud_potion, hud_turn, hud_enemy_1, hud_enemy_2, hud_prompt)
+    assert all(rect.left >= 0 and rect.top >= 0 and rect.right <= 960 and rect.bottom <= 576 for rect in hud_rects)
+    assert not hud_party.colliderect(hud_potion)
+    assert not hud_potion.colliderect(hud_turn)
+    assert not hud_turn.colliderect(hud_enemy_1)
+    assert not hud_enemy_1.colliderect(hud_enemy_2)
+
     return True
 
 
@@ -4978,120 +4992,137 @@ def main():
             battle_tutorial_hint_seen.add(tutorial_mode)
             battle_tutorial_hint_timers[tutorial_mode] = 4.0
         # EVT005_COMBATANT_STATUS_HUD_V1
-        # Party status is grouped in the upper-left, like the reference game.
+        # EVT005_HUD_REFERENCE_OVERHAUL_V1_9
+        # Compact floating status HUD: portrait + HP/resource bars, without a heavy dashboard frame.
         player_label = {"warrior": "ВОИН", "rogue": "ПЛУТ", "paladin": "ПАЛАДИН", "mage": "МАГ"}.get(
             battle_engine.player_class, "ИГРОК"
         )
-        party_panel = pygame.Rect(12, 12, 360, 116)
-        pygame.draw.rect(surface, (12, 16, 29), party_panel, border_radius=7)
-        pygame.draw.rect(surface, PANEL_OUTER_BORDER, party_panel, 1, border_radius=7)
+        party_panel = pygame.Rect(12, 12, 330, 78)
 
-        # One compact row for the hero and one for Dinara.
+        def draw_hud_panel(rect, accent=None, radius=6):
+            panel_layer = pygame.Surface((rect.width, rect.height), pygame.SRCALPHA)
+            pygame.draw.rect(panel_layer, (9, 13, 20, 220), panel_layer.get_rect(), border_radius=radius)
+            pygame.draw.rect(panel_layer, (87, 96, 111, 205), panel_layer.get_rect(), 1, border_radius=radius)
+            pygame.draw.line(panel_layer, (155, 165, 180, 75), (radius, 1), (rect.width - radius, 1), 1)
+            surface.blit(panel_layer, rect.topleft)
+            if accent is not None:
+                pygame.draw.rect(
+                    surface, accent,
+                    pygame.Rect(rect.x + 1, rect.y + 7, 3, max(8, rect.height - 14)),
+                    border_radius=2,
+                )
+
+        def draw_hud_text(font, value, pos, color):
+            rendered = font.render(str(value), True, color)
+            shadow = font.render(str(value), True, (0, 0, 0))
+            surface.blit(shadow, (pos[0] + 1, pos[1] + 1))
+            surface.blit(rendered, pos)
+            return rendered
+
+        def draw_hud_bar(track, ratio, fill_color, height=None):
+            ratio = max(0.0, min(1.0, float(ratio)))
+            pygame.draw.rect(surface, (34, 40, 50), track, border_radius=3)
+            if track.width > 2 and track.height > 2:
+                pygame.draw.line(surface, (95, 105, 119), (track.x + 2, track.y + 1),
+                                 (track.right - 2, track.y + 1), 1)
+            filled = track.copy()
+            filled.width = int(round(track.width * ratio))
+            if filled.width > 0:
+                pygame.draw.rect(surface, fill_color, filled, border_radius=3)
+                if filled.width > 4 and filled.height > 3:
+                    pygame.draw.line(surface, tuple(min(255, c + 38) for c in fill_color),
+                                     (filled.x + 2, filled.y + 1), (max(filled.x + 2, filled.right - 2), filled.y + 1), 1)
+
+        draw_hud_panel(party_panel)
+        pygame.draw.line(surface, (70, 79, 93), (party_panel.x + 8, party_panel.y + 39),
+                         (party_panel.right - 8, party_panel.y + 39), 1)
         party_rows = (
             ("player", player_label, battle_engine.player_class),
             ("dinara", "ДИНАРА", "dinara"),
         )
         for row_index, (actor_id, actor_label, portrait_key) in enumerate(party_rows):
             combatant = battle_engine.actors[actor_id]
-            row_y = party_panel.y + 6 + row_index * 53
-            if actor_id == battle_engine.current_actor_id:
-                active_row_rect = pygame.Rect(
-                    party_panel.x + 5, row_y, party_panel.width - 10, 47
-                )
-                pygame.draw.rect(surface, (78, 61, 34), active_row_rect, border_radius=5)
-                pygame.draw.rect(surface, (255, 210, 126), active_row_rect, 2, border_radius=5)
-                active_accent = pygame.Rect(active_row_rect.x + 1, active_row_rect.y + 6, 4, active_row_rect.height - 12)
-                pygame.draw.rect(surface, GOLD, active_accent, border_radius=2)
+            row_y = party_panel.y + 4 + row_index * 35
+            active = battle_engine.current_actor_id == actor_id
+            if active:
+                row_glow = pygame.Surface((party_panel.width - 10, 30), pygame.SRCALPHA)
+                pygame.draw.rect(row_glow, (197, 151, 76, 34), row_glow.get_rect(), border_radius=4)
+                surface.blit(row_glow, (party_panel.x + 5, row_y))
+                pygame.draw.rect(surface, GOLD, pygame.Rect(party_panel.x + 5, row_y + 4, 3, 22), border_radius=2)
+
             portrait_source = battle_portraits.get(portrait_key)
             if portrait_source is not None:
-                portrait = fit_image(portrait_source, 34, 38)
-                surface.blit(portrait, (party_panel.x + 8, row_y + 5))
+                portrait = fit_image(portrait_source, 27, 27)
+                surface.blit(portrait, (party_panel.x + 12, row_y + 1))
 
-            name_color = GOLD if battle_engine.current_actor_id == actor_id else TEXT_COLOR
-            name_surface = tooltip_font.render(actor_label, True, name_color)
-            surface.blit(name_surface, (party_panel.x + 50, row_y + 1))
+            name_color = (255, 220, 151) if active else TEXT_COLOR
+            draw_hud_text(tooltip_font, actor_label, (party_panel.x + 48, row_y), name_color)
+            hp_max = max(1, int(combatant.get("max_hp", 1)))
+            hp_value = max(0, int(combatant.get("hp", 0)))
+            hp_ratio = hp_value / hp_max
+            hp_track = pygame.Rect(party_panel.x + 48, row_y + 15, 119, 7)
+            hp_color = (192, 61, 69) if hp_ratio > 0.25 else (225, 75, 61)
+            draw_hud_bar(hp_track, hp_ratio, hp_color)
+            hp_text = small_font.render(f"{hp_value}/{hp_max}", True, TEXT_COLOR)
+            draw_hud_text(small_font, f"{hp_value}/{hp_max}", (party_panel.x + 174, row_y + 11), TEXT_COLOR)
 
-            hp_ratio = (combatant["hp"] / combatant["max_hp"]) if combatant["max_hp"] else 0.0
-            hp_track = pygame.Rect(party_panel.x + 50, row_y + 19, 134, 7)
-            pygame.draw.rect(surface, (58, 62, 72), hp_track, border_radius=3)
-            hp_fill = hp_track.copy()
-            hp_fill.width = int(round(hp_track.width * max(0.0, min(1.0, hp_ratio))))
-            if hp_fill.width > 0:
-                if hp_ratio > 0.50:
-                    hp_color = (76, 176, 112)
-                elif hp_ratio > 0.25:
-                    hp_color = (220, 166, 70)
-                else:
-                    hp_color = (201, 62, 72)
-                pygame.draw.rect(surface, hp_color, hp_fill, border_radius=3)
-            hp_text = small_font.render(
-                f"{int(combatant['hp'])}/{int(combatant['max_hp'])}", True, TEXT_COLOR
-            )
-            surface.blit(hp_text, (party_panel.x + 190, row_y + 15))
-
-            # The hero has a class resource bar; Dinara has HP only.
             if actor_id == "player":
-                resource_key = "mp" if combatant.get("max_mp", 0) > 0 else "stamina"
+                resource_key = "mp" if int(combatant.get("max_mp", 0)) > 0 else "stamina"
                 resource_max_key = "max_mp" if resource_key == "mp" else "max_stamina"
+                resource_value = max(0, int(combatant.get(resource_key, 0)))
+                resource_max = max(1, int(combatant.get(resource_max_key, 1)))
+                resource_color = (71, 145, 207) if resource_key == "mp" else (197, 146, 56)
                 resource_abbr = "MP" if resource_key == "mp" else "ST"
-                resource_color = (77, 153, 220) if resource_key == "mp" else (207, 158, 65)
-                resource_value = int(combatant.get(resource_key, 0))
-                resource_max = max(1, int(combatant.get(resource_max_key, 0)))
-                resource_ratio = resource_value / resource_max
-                resource_label = small_font.render(resource_abbr, True, GOLD)
-                surface.blit(resource_label, (party_panel.x + 50, row_y + 29))
-                resource_track = pygame.Rect(party_panel.x + 76, row_y + 32, 108, 6)
-                pygame.draw.rect(surface, (58, 62, 72), resource_track, border_radius=3)
-                resource_fill = resource_track.copy()
-                resource_fill.width = int(round(resource_track.width * max(0.0, min(1.0, resource_ratio))))
-                if resource_fill.width > 0:
-                    pygame.draw.rect(surface, resource_color, resource_fill, border_radius=3)
-                resource_text = small_font.render(f"{resource_value}/{resource_max}", True, resource_color)
-                surface.blit(resource_text, (party_panel.x + 190, row_y + 27))
+                draw_hud_text(small_font, resource_abbr, (party_panel.x + 48, row_y + 23), resource_color)
+                resource_track = pygame.Rect(party_panel.x + 70, row_y + 25, 97, 5)
+                draw_hud_bar(resource_track, resource_value / resource_max, resource_color)
+                draw_hud_text(small_font, f"{resource_value}/{resource_max}",
+                              (party_panel.x + 174, row_y + 20), resource_color)
 
-        # Ally target previews are shown only while a healing target is requested.
+        # Ally target preview follows the compact row geometry and remains clickable.
         if battle_ui_mode == "ally_target":
             hover_pos = pygame.mouse.get_pos()
-            for ally_id, row_y in (("player", party_panel.y + 6), ("dinara", party_panel.y + 59)):
+            for ally_id, row_y in (("player", party_panel.y + 4), ("dinara", party_panel.y + 39)):
                 if not battle_engine.alive(ally_id):
                     continue
-                row_rect = pygame.Rect(party_panel.x + 2, row_y, party_panel.width - 4, 52)
+                row_rect = pygame.Rect(party_panel.x + 5, row_y, party_panel.width - 10, 30)
                 if row_rect.collidepoint(hover_pos):
-                    pygame.draw.rect(surface, GOLD, row_rect, 2, border_radius=5)
+                    pygame.draw.rect(surface, GOLD, row_rect, 1, border_radius=4)
 
-        # Shared potion count: clear label and a separate, easy-to-scan counter.
-        potion_rect = pygame.Rect(386, 14, 140, 32)
-        pygame.draw.rect(surface, (12, 16, 29), potion_rect, border_radius=6)
-        pygame.draw.rect(surface, PANEL_INNER_BORDER, potion_rect, 1, border_radius=6)
-        potion_label = small_font.render("ЗЕЛЬЯ", True, TEXT_COLOR)
-        surface.blit(potion_label, (potion_rect.x + 13, potion_rect.centery - potion_label.get_height() // 2))
-        potion_badge = pygame.Rect(potion_rect.right - 35, potion_rect.y + 4, 27, 24)
-        pygame.draw.rect(surface, (59, 48, 31), potion_badge, border_radius=5)
-        pygame.draw.rect(surface, GOLD, potion_badge, 1, border_radius=5)
-        potion_count_text = tooltip_font.render(str(max(0, int(battle_engine.potion_count))), True, GOLD)
-        surface.blit(potion_count_text, potion_count_text.get_rect(center=potion_badge.center))
+        # Shared potion is a small utility chip, not a separate dashboard panel.
+        potion_rect = pygame.Rect(350, 24, 72, 32)
+        draw_hud_panel(potion_rect, (170, 91, 112), radius=5)
+        flask_points = (
+            (potion_rect.x + 12, potion_rect.y + 12),
+            (potion_rect.x + 18, potion_rect.y + 12),
+            (potion_rect.x + 19, potion_rect.y + 17),
+            (potion_rect.x + 23, potion_rect.y + 23),
+            (potion_rect.x + 8, potion_rect.y + 23),
+            (potion_rect.x + 12, potion_rect.y + 17),
+        )
+        pygame.draw.polygon(surface, (151, 59, 78), flask_points)
+        pygame.draw.polygon(surface, (224, 152, 163), flask_points, 1)
+        pygame.draw.rect(surface, (195, 194, 184), pygame.Rect(potion_rect.x + 13, potion_rect.y + 7, 5, 5), border_radius=1)
+        draw_hud_text(tooltip_font, f"×{max(0, int(battle_engine.potion_count))}",
+                      (potion_rect.x + 33, potion_rect.y + 7), GOLD)
 
-        # Group-turn indicator: the active phase is legible at a glance.
-        turn_rect = pygame.Rect(WIDTH - 202, 12, 190, 42)
-        pygame.draw.rect(surface, (12, 16, 29), turn_rect, border_radius=6)
-        round_number = int(getattr(battle_engine, "group_round", 1))
+        # A quiet turn chip keeps the group-turn rule visible without a large banner.
+        turn_rect = pygame.Rect(430, 18, 128, 44)
         current_actor = battle_engine.current_actor_id
         enemy_phase = current_actor in ("goblin_1", "goblin_2")
+        turn_accent = (190, 83, 78) if enemy_phase else GOLD
+        draw_hud_panel(turn_rect, turn_accent, radius=5)
+        round_number = int(getattr(battle_engine, "group_round", 1))
         if current_actor == "player":
             turn_caption = player_label
         elif current_actor == "dinara":
             turn_caption = "ДИНАРА"
         elif enemy_phase:
-            turn_caption = "ГОБЛИНЫ"
+            turn_caption = "ПРОТИВНИКИ"
         else:
-            turn_caption = "ПЕРЕХОД ХОДА"
-        turn_accent = (211, 92, 72) if enemy_phase else GOLD
-        pygame.draw.rect(surface, turn_accent, pygame.Rect(turn_rect.x, turn_rect.y + 5, 4, turn_rect.height - 10), border_radius=2)
-        pygame.draw.rect(surface, PANEL_INNER_BORDER, turn_rect, 1, border_radius=6)
-        round_surface = small_font.render(f"РАУНД {round_number}", True, GOLD)
-        actor_surface = tooltip_font.render(f"ХОД: {turn_caption}", True, TEXT_COLOR)
-        surface.blit(round_surface, (turn_rect.x + 12, turn_rect.y + 5))
-        surface.blit(actor_surface, (turn_rect.x + 12, turn_rect.y + 22))
+            turn_caption = "ПЕРЕХОД"
+        draw_hud_text(small_font, f"РАУНД {round_number}", (turn_rect.x + 10, turn_rect.y + 5), GOLD)
+        draw_hud_text(tooltip_font, f"ХОД: {turn_caption}", (turn_rect.x + 10, turn_rect.y + 21), TEXT_COLOR)
 
         def actor_status_entries(actor_id):
             combatant = battle_engine.actors[actor_id]
@@ -5143,46 +5174,45 @@ def main():
                     pygame.draw.rect(surface, PANEL_OUTER_BORDER, tip_rect, 1, border_radius=3)
                     surface.blit(tip, tip.get_rect(center=tip_rect.center))
 
-        def draw_enemy_healthbar(actor_id, center_x, top_y, label):
+        # Status icons remain close to their owner, but are kept visually secondary.
+        for party_index, party_actor_id in enumerate(("player", "dinara")):
+            draw_actor_status_icons(
+                party_actor_id, party_panel.x + 245, party_panel.y + 10 + party_index * 35, 12, 5
+            )
+
+        def draw_enemy_healthbar(actor_id, bar_rect, label):
             combatant = battle_engine.actors[actor_id]
             if not combatant.get("alive", False):
                 return
-            bar_rect = pygame.Rect(center_x - 73, top_y, 146, 39)
-            pygame.draw.rect(surface, (12, 16, 29), bar_rect, border_radius=5)
-            # Target-mode hover previews the HP panel as another direct click target.
-            hovered_bar = (
-                battle_ui_mode == "target"
-                and bar_rect.inflate(5, 5).collidepoint(pygame.mouse.get_pos())
-            )
-            target_selected = battle_selected_target == actor_id
-            border_color = GOLD if target_selected or hovered_bar else PANEL_INNER_BORDER
-            pygame.draw.rect(
-                surface, border_color, bar_rect,
-                2 if target_selected or hovered_bar else 1, border_radius=5
-            )
-            label_color = GOLD if combatant["alive"] else MUTED_COLOR
-            label_surface = tooltip_font.render(label, True, label_color)
-            surface.blit(label_surface, (bar_rect.x + 7, bar_rect.y + 4))
-            hp_value = f"{int(combatant['hp'])}/{int(combatant['max_hp'])}"
-            hp_surface = small_font.render(hp_value, True, TEXT_COLOR)
-            surface.blit(hp_surface, (bar_rect.right - hp_surface.get_width() - 7, bar_rect.y + 4))
-            hp_ratio = (combatant["hp"] / combatant["max_hp"]) if combatant["max_hp"] else 0.0
-            hp_track = pygame.Rect(bar_rect.x + 7, bar_rect.y + 22, bar_rect.width - 14, 7)
-            pygame.draw.rect(surface, (58, 62, 72), hp_track, border_radius=3)
-            hp_fill = hp_track.copy()
-            hp_fill.width = int(round(hp_track.width * max(0.0, min(1.0, hp_ratio))))
-            if hp_fill.width > 0:
-                pygame.draw.rect(surface, (201, 62, 72), hp_fill, border_radius=3)
-            draw_actor_status_icons(actor_id, bar_rect.x + 7, bar_rect.bottom + 2, 13, 7)
+            selected = battle_selected_target == actor_id
+            enemy_turn = battle_engine.current_actor_id == actor_id
+            accent = GOLD if selected else ((189, 82, 76) if enemy_turn else (115, 125, 141))
+            draw_hud_panel(bar_rect, accent, radius=5)
+            portrait_source = battle_portraits.get("goblin")
+            if portrait_source is not None:
+                enemy_portrait = fit_image(portrait_source, 25, 27)
+                surface.blit(enemy_portrait, (bar_rect.x + 7, bar_rect.y + 8))
+            label_color = (255, 220, 151) if selected else TEXT_COLOR
+            draw_hud_text(tooltip_font, label, (bar_rect.x + 38, bar_rect.y + 4), label_color)
+            hp_value = max(0, int(combatant.get("hp", 0)))
+            hp_max = max(1, int(combatant.get("max_hp", 1)))
+            hp_text = f"{hp_value}/{hp_max}"
+            hp_surface = small_font.render(hp_text, True, TEXT_COLOR)
+            draw_hud_text(small_font, hp_text,
+                          (bar_rect.right - hp_surface.get_width() - 8, bar_rect.y + 5), TEXT_COLOR)
+            track = pygame.Rect(bar_rect.x + 38, bar_rect.y + 22, bar_rect.width - 47, 7)
+            draw_hud_bar(track, hp_value / hp_max, (190, 55, 66))
+            draw_actor_status_icons(actor_id, bar_rect.x + 38, bar_rect.y + 32, 11, 5)
+            if selected:
+                marker = [
+                    (bar_rect.x - 5, bar_rect.centery),
+                    (bar_rect.x + 1, bar_rect.centery - 5),
+                    (bar_rect.x + 1, bar_rect.centery + 5),
+                ]
+                pygame.draw.polygon(surface, GOLD, marker)
 
-        # Party status icons remain attached to the two ally rows.
-        for party_index, party_actor_id in enumerate(("player", "dinara")):
-            party_row_y = party_panel.y + 6 + party_index * 53
-            draw_actor_status_icons(party_actor_id, party_panel.x + 245, party_row_y + 19, 13, 7)
-
-        # Enemy HP remains close to the corresponding enemy sprite, not in an initiative strip.
-        draw_enemy_healthbar("goblin_1", 690, 148, "ГОБЛИН 1")
-        draw_enemy_healthbar("goblin_2", 845, 148, "ГОБЛИН 2")
+        draw_enemy_healthbar("goblin_1", pygame.Rect(568, 14, 184, 48), "ГОБЛИН 1")
+        draw_enemy_healthbar("goblin_2", pygame.Rect(760, 14, 188, 48), "ГОБЛИН 2")
 
         # This keeps HP labels clear of the character sprites.
 
@@ -5249,10 +5279,26 @@ def main():
                 fill = (30, 36, 49) if not cooling else (22, 26, 35)
                 if selected:
                     fill = (65, 56, 38) if not cooling else (48, 43, 34)
-                pygame.draw.circle(surface, fill, rect.center, radius)
-                border_color = GOLD if selected else (MUTED_COLOR if cooling else PANEL_INNER_BORDER)
-                pygame.draw.circle(surface, border_color, rect.center, radius, 3 if selected else 1)
 
+                # Layered rim and a restrained glow give each command node depth without changing hitboxes.
+                if selected:
+                    glow_layer = pygame.Surface((rect.width + 18, rect.height + 18), pygame.SRCALPHA)
+                    pygame.draw.circle(
+                        glow_layer, (238, 190, 91, 54), glow_layer.get_rect().center,
+                        radius + 8,
+                    )
+                    surface.blit(glow_layer, (rect.x - 9, rect.y - 9))
+                shadow_layer = pygame.Surface((rect.width + 8, rect.height + 8), pygame.SRCALPHA)
+                pygame.draw.circle(shadow_layer, (0, 0, 0, 115), shadow_layer.get_rect().center, radius + 3)
+                surface.blit(shadow_layer, (rect.x - 4, rect.y - 1))
+                pygame.draw.circle(surface, (9, 13, 21), rect.center, radius + 2)
+                border_color = GOLD if selected else (MUTED_COLOR if cooling else PANEL_INNER_BORDER)
+                pygame.draw.circle(surface, border_color, rect.center, radius, 2 if selected else 1)
+                pygame.draw.circle(surface, fill, rect.center, radius - 2)
+                pygame.draw.arc(
+                    surface, (125, 137, 154) if not selected else (255, 225, 165),
+                    rect.inflate(-12, -12), math.radians(205), math.radians(335), 1,
+                )
                 icon_cell = BATTLE_MENU_ICON_CELLS.get(label)
                 custom_key = label
                 if label == "Атака скалкой":
@@ -5282,27 +5328,17 @@ def main():
                     surface.blit(letter, letter.get_rect(center=rect.center))
 
 
-            # The first menu hint is shown once for a short time. Afterwards,
-            # detailed descriptions are available only on deliberate hover.
+            # Context is presented as a slim instruction strip, like the reference tutorial banner.
             menu_hint_active = battle_tutorial_hint_timers.get("commands", 0.0) > 0.0
             show_hover_details = hover_index is not None
             if menu_hint_active or show_hover_details:
-                info_width = 238
-                info_x = max(12, min(WIDTH - info_width - 12, center[0] - info_width // 2))
-                info_rect = pygame.Rect(info_x, HEIGHT - 126, info_width, 116)
-                pygame.draw.rect(surface, (12, 16, 29), info_rect, border_radius=7)
-                pygame.draw.rect(
-                    surface,
-                    GOLD if show_hover_details else PANEL_OUTER_BORDER,
-                    info_rect,
-                    2 if show_hover_details else 1,
-                    border_radius=7,
-                )
+                info_rect = pygame.Rect(18, HEIGHT - 54, WIDTH - 36, 38)
+                draw_hud_panel(info_rect, GOLD if show_hover_details else (113, 124, 143), radius=4)
                 if menu_hint_active and not show_hover_details:
                     actor_caption = "ПЕРВАЯ ПОДСКАЗКА"
                     info_label = "БОЕВОЕ УПРАВЛЕНИЕ"
-                    description = "Выберите значок рядом с героем. Наведите курсор на команду, чтобы увидеть её описание."
-                    meta_parts = ["ЛКМ / ENTER — выбрать"]
+                    description = "Выберите значок рядом с героем. Наведите курсор на команду, чтобы увидеть описание."
+                    meta_parts = ["ЛКМ / ENTER - выбрать"]
                 else:
                     actor_caption = "ХОД ДИНАРЫ" if current == "dinara" else "ХОД ИГРОКА"
                     info_label = labels[selected_index] if labels else "Действия"
@@ -5311,28 +5347,18 @@ def main():
                         battle_menu_cost_text(info_label),
                         battle_menu_cooldown_text(info_label),
                     ) if part]
-                actor_text = small_font.render(actor_caption, True, GOLD)
-                surface.blit(actor_text, (info_rect.x + 10, info_rect.y + 8))
-                label_lines = wrap_text(tooltip_font, info_label, info_rect.width - 18)[:2]
-                label_y = info_rect.y + 27
-                for line in label_lines:
-                    line_surface = tooltip_font.render(line, True, TEXT_COLOR)
-                    surface.blit(line_surface, (info_rect.x + 10, label_y))
-                    label_y += line_surface.get_height() + 1
-                description_lines = wrap_text(small_font, description, info_rect.width - 18)[:3]
-                for line in description_lines:
-                    line_surface = small_font.render(line, True, (190, 197, 208))
-                    surface.blit(line_surface, (info_rect.x + 10, label_y + 2))
-                    label_y += line_surface.get_height()
+                caption_surface = small_font.render(actor_caption, True, GOLD)
+                label_surface = tooltip_font.render(info_label, True, TEXT_COLOR)
+                surface.blit(caption_surface, (info_rect.x + 10, info_rect.y + 4))
+                surface.blit(label_surface, (info_rect.x + 126, info_rect.y + 2))
+                description_text = " ".join(wrap_text(small_font, description, info_rect.width - 310)[:1])
+                description_surface = small_font.render(description_text, True, (194, 201, 211))
+                surface.blit(description_surface, (info_rect.x + 10, info_rect.y + 21))
                 if meta_parts:
-                    meta_text = " · ".join(meta_parts)
-                    meta_lines = wrap_text(small_font, meta_text, info_rect.width - 18)[:2]
-                    meta_y = info_rect.bottom - 27
-                    for line in meta_lines:
-                        rendered = small_font.render(line, True, GOLD)
-                        surface.blit(rendered, (info_rect.x + 10, meta_y))
-                        meta_y += rendered.get_height()
-
+                    meta_text = "  ·  ".join(meta_parts)
+                    meta_surface = small_font.render(meta_text, True, GOLD)
+                    meta_x = max(info_rect.x + 390, info_rect.right - meta_surface.get_width() - 10)
+                    surface.blit(meta_surface, (meta_x, info_rect.y + 5))
 
         # Target selection remains a direct battlefield action, not another command wheel.
         if battle_ui_mode in ("target", "ally_target"):
@@ -5341,22 +5367,17 @@ def main():
             target_mode = battle_ui_mode == "target"
             prompt = "ВЫБЕРИТЕ ПРОТИВНИКА" if target_mode else "ВЫБЕРИТЕ СОЮЗНИКА"
             prompt_hint = (
-                "ЛКМ: по персонажу или полосе HP"
-                if target_mode else "ЛКМ: по портрету или персонажу"
+                "ЛКМ: персонаж или полоса HP"
+                if target_mode else "ЛКМ: портрет или персонаж"
             )
             target_hint_active = battle_tutorial_hint_timers.get(battle_ui_mode, 0.0) > 0.0
-            prompt_rect = pygame.Rect(0, 0, 320, 44 if target_hint_active else 30)
-            prompt_rect.midbottom = (rects[0].centerx, rects[0].top - 7) if rects else (WIDTH // 2, HEIGHT - 120)
-            prompt_rect.clamp_ip(pygame.Rect(6, 180, WIDTH - 12, HEIGHT - 186))
-            pygame.draw.rect(surface, (12, 16, 29), prompt_rect, border_radius=4)
-            pygame.draw.rect(surface, PANEL_OUTER_BORDER, prompt_rect, 1, border_radius=4)
-            prompt_text = small_font.render(prompt, True, GOLD)
-            if target_hint_active:
-                hint_text = small_font.render(prompt_hint, True, TEXT_COLOR)
-                surface.blit(prompt_text, prompt_text.get_rect(center=(prompt_rect.centerx, prompt_rect.y + 13)))
-                surface.blit(hint_text, hint_text.get_rect(center=(prompt_rect.centerx, prompt_rect.y + 31)))
-            else:
-                surface.blit(prompt_text, prompt_text.get_rect(center=prompt_rect.center))
+            prompt_rect = pygame.Rect(18, HEIGHT - 54, WIDTH - 36, 38)
+            draw_hud_panel(prompt_rect, (198, 155, 74), radius=4)
+            prompt_text = tooltip_font.render(prompt, True, GOLD)
+            hint_text = small_font.render(prompt_hint if target_hint_active else "ЛКМ / ENTER - выбрать  ·  ESC - назад",
+                                          True, TEXT_COLOR)
+            surface.blit(prompt_text, (prompt_rect.x + 12, prompt_rect.y + 4))
+            surface.blit(hint_text, (prompt_rect.x + 205, prompt_rect.y + 7))
             enemy_count = len(battle_engine.living("enemy")) if target_mode else len(battle_engine.living("ally"))
             for i, (label, rect) in enumerate(zip(labels, rects)):
                 if i >= enemy_count and label == "Назад":
@@ -7973,8 +7994,11 @@ def main():
                                     continue
                                 # The same target can be selected from its sprite OR its HP panel.
                                 sprite_rect = goblin_base_image.get_rect(midbottom=enemy_slots[enemy_index]).inflate(12, 12)
-                                bar_center_x = 660 if enemy_index == 0 else 840
-                                hp_bar_rect = pygame.Rect(bar_center_x - 78, 148, 156, 39).inflate(5, 5)
+                                hp_bar_rect = (
+                                    pygame.Rect(568, 14, 184, 48)
+                                    if enemy_index == 0
+                                    else pygame.Rect(760, 14, 188, 48)
+                                ).inflate(5, 5)
                                 enemy_hitboxes.extend(((enemy_id, sprite_rect), (enemy_id, hp_bar_rect)))
                             clicked_target_id = _evt005_hit_test_actor(event.pos, enemy_hitboxes)
                             if clicked_target_id is not None:
@@ -7984,8 +8008,8 @@ def main():
                             ally_hitboxes = []
                             # Party HUD rows are direct, generous click targets.
                             party_rows = {
-                                "player": pygame.Rect(14, 17, 356, 52),
-                                "dinara": pygame.Rect(14, 70, 356, 53),
+                                "player": pygame.Rect(12, 16, 330, 30),
+                                "dinara": pygame.Rect(12, 51, 330, 30),
                             }
                             for ally_id in living_ally_ids:
                                 row_rect = party_rows.get(ally_id)
