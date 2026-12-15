@@ -1738,8 +1738,9 @@ class EVT005BattleEngine:
             "hp": 130, "mp": 100, "strength": 11,
             "agility": 9, "toughness": 13,
         },
+        # EVT005_GOBLIN_DAMAGE_BALANCE_V1: strength 8 -> 11 (+23.6% raw attack power).
         "goblin": {
-            "hp": 55, "strength": 8, "agility": 12, "toughness": 2,
+            "hp": 55, "strength": 11, "agility": 12, "toughness": 2,
         },
         "basic_attack_stamina": 10,
         "circle_attack_stamina": 30,
@@ -2516,7 +2517,12 @@ class EVT005BattleEngine:
                     hit["mp_restored"] = restored
                 if result["damage"] and spell.get("delay"):
                     delay = 2200.0 + max(0, rank - 1) * 600.0
-                    self.actors[victim_id]["ready_at"] += delay
+                    # В групповой модели разлом срывает следующее действие цели.
+                    victim = self.actors[victim_id]
+                    victim["time_rift_turns"] = max(
+                        int(victim.get("time_rift_turns", 0)),
+                        1 + (1 if rank >= 3 else 0),
+                    )
                     hit["delay"] = delay
                 event_hits.append(hit)
             self.last_action_event = {
@@ -2794,6 +2800,388 @@ class EVT005BattleEngine:
         }
 
 
+# EVT005_GROUPED_TURN_SYSTEM_V1
+# Модель раунда: игрок -> Динара -> каждый живой противник.
+_EVT005_GROUP_ORIGINAL_INIT = EVT005BattleEngine.__init__
+
+def _evt005_grouped_init(self, *args, **kwargs):
+    _EVT005_GROUP_ORIGINAL_INIT(self, *args, **kwargs)
+    self.group_round = 0
+    self.group_round_duration = float(self.balance.get("basic_recovery", 780.0))
+    self.group_phase = "not_started"
+    self.enemy_turn_queue = []
+    self.enemy_turn_index = 0
+    self.item_used_this_round = False
+    for actor in self.actors.values():
+        actor.setdefault("time_rift_turns", 0)
+
+
+def _evt005_group_tick_actor(self, actor_id):
+    actor = self.actors.get(actor_id)
+    if actor is None or not self.alive(actor_id):
+        return False
+
+    actor["turn_count"] = int(actor.get("turn_count", 0)) + 1
+    if actor.get("faith_shield_hits_left", 0) <= 0:
+        actor["physical_guard"] = 0.0
+        actor["magic_guard"] = 0.0
+
+    periodic = (
+        ("bleed_turns", self.balance["bleed_damage"], "bleed"),
+        ("poison_turns", max(1, int(actor.get("poison_damage", 1))), "poison"),
+        ("burn_turns", max(1, int(actor.get("burn_damage", 1))), "burn"),
+    )
+    for state_key, amount, event_kind in periodic:
+        if int(actor.get(state_key, 0) or 0) <= 0:
+            continue
+        actor[state_key] -= 1
+        damage = max(1, int(amount))
+        actor["hp"] = max(0, actor["hp"] - damage)
+        if actor["hp"] <= 0:
+            actor["alive"] = False
+        self.last_event = {"kind": event_kind, "target": actor_id, "damage": damage}
+        if self.check_result() is not None or not actor["alive"]:
+            self.current_actor_id = None
+            return False
+
+    if int(actor.get("stun_turns", 0) or 0) > 0:
+        actor["stun_turns"] -= 1
+        if actor.get("stun_immunity_turns", 0) > 0:
+            actor["stun_immunity_turns"] -= 1
+        self.last_event = {"kind": "stunned", "target": actor_id}
+        # Оглушение пропускает действие; время группового раунда не ускоряется.
+        return False
+
+    if int(actor.get("time_rift_turns", 0) or 0) > 0:
+        actor["time_rift_turns"] -= 1
+        self.last_event = {"kind": "delayed", "target": actor_id}
+        # Временной разлом пропускает ход без искусственного ускорения времени.
+        return False
+
+    return self.alive(actor_id)
+
+
+def _evt005_group_start_player(self):
+    if self.check_result() is not None:
+        self.current_actor_id = None
+        return None
+    if self.alive("player") and _evt005_group_tick_actor(self, "player"):
+        self.group_phase = "player"
+        self.current_actor_id = "player"
+        self.last_event = {"kind": "turn", "actor": "player", "round": self.group_round}
+        return "player"
+    if self.check_result() is not None:
+        self.current_actor_id = None
+        return None
+    return _evt005_group_start_dinara(self)
+
+
+def _evt005_group_start_dinara(self):
+    if self.check_result() is not None:
+        self.current_actor_id = None
+        return None
+    if not self.alive("dinara"):
+        return _evt005_group_start_enemies(self)
+    if _evt005_group_tick_actor(self, "dinara"):
+        self.group_phase = "dinara"
+        self.current_actor_id = "dinara"
+        self.last_event = {"kind": "turn", "actor": "dinara", "round": self.group_round}
+        return "dinara"
+    if self.check_result() is not None:
+        self.current_actor_id = None
+        return None
+    return _evt005_group_start_enemies(self)
+
+
+def _evt005_group_start_enemies(self):
+    if self.check_result() is not None:
+        self.current_actor_id = None
+        return None
+    self.group_phase = "enemies"
+    self.enemy_turn_queue = list(self.living("enemy"))
+    self.enemy_turn_index = 0
+    return _evt005_group_next_enemy(self)
+
+
+def _evt005_group_next_enemy(self):
+    while self.enemy_turn_index < len(self.enemy_turn_queue):
+        actor_id = self.enemy_turn_queue[self.enemy_turn_index]
+        self.enemy_turn_index += 1
+        if not self.alive(actor_id):
+            continue
+        if not _evt005_group_tick_actor(self, actor_id):
+            if self.check_result() is not None:
+                self.current_actor_id = None
+                return None
+            continue
+        self.group_phase = "enemies"
+        self.current_actor_id = actor_id
+        self.last_event = {"kind": "turn", "actor": actor_id, "round": self.group_round}
+        return actor_id
+
+    if self.check_result() is not None:
+        self.current_actor_id = None
+        return None
+    # Восстановление выносливости происходит один раз за полный раунд.
+    self._advance_clock(self.clock + self.group_round_duration)
+    self.group_round += 1
+    self.item_used_this_round = False
+    return _evt005_group_start_player(self)
+
+
+def _evt005_group_advance_to_next_turn(self):
+    if self.check_result() is not None:
+        self.current_actor_id = None
+        return None
+    if self.group_round <= 0:
+        self.group_round = 1
+        self.item_used_this_round = False
+    return _evt005_group_start_player(self)
+
+
+def _evt005_group_finish_action(self, actor_id, recovery, extra_turn=False):
+    actor = self.actors.get(actor_id)
+    if actor is None:
+        return
+    if actor.get("stun_immunity_turns", 0) > 0:
+        actor["stun_immunity_turns"] -= 1
+    if actor.get("berserk_attacks_left", 0) > 0 and actor_id != "player":
+        actor["berserk_attacks_left"] -= 1
+
+    if actor_id in ("goblin_1", "goblin_2"):
+        for ally_id in ("player", "dinara"):
+            ally = self.actors[ally_id]
+            if ally.get("hidden_turns", 0) > 0:
+                ally["hidden_turns"] -= 1
+        if self.taunt_turns_by_enemy.get(actor_id, 0) > 0:
+            self.taunt_turns_by_enemy[actor_id] -= 1
+            if self.taunt_turns_by_enemy[actor_id] <= 0:
+                self.taunt_turns_by_enemy.pop(actor_id, None)
+                self.taunt_targets_by_enemy.pop(actor_id, None)
+
+    # В групповой модели длительность отдельного действия не двигает инициативные часы.
+    if self.check_result() is not None:
+        self.current_actor_id = None
+        return
+
+    if extra_turn and actor_id in ("player", "dinara"):
+        self.group_phase = actor_id
+        self.current_actor_id = actor_id
+        return
+
+    self.current_actor_id = None
+    if actor_id == "player":
+        _evt005_group_start_dinara(self)
+    elif actor_id == "dinara":
+        _evt005_group_start_enemies(self)
+    elif actor_id in ("goblin_1", "goblin_2"):
+        _evt005_group_next_enemy(self)
+
+
+def _evt005_group_initiative_order(self):
+    # Совместимость с HUD: теперь это фиксированный порядок группового раунда.
+    order = [actor_id for actor_id in ("player", "dinara") if self.alive(actor_id)]
+    order.extend(self.living("enemy"))
+    return order
+
+
+def _evt005_group_dinara_attack(self, target_id):
+    actor_id = "dinara"
+    if (self.current_actor_id != actor_id or not self.alive(target_id)
+            or self.actors[target_id]["team"] != "enemy"):
+        return False
+    damage = self._physical_attack_value(actor_id)
+    result = self._damage(actor_id, target_id, damage)
+    self.last_action_event = {
+        "kind": "attack", "attacker": actor_id, "target": target_id,
+        "damage": result["damage"], "critical": result["critical"],
+        "dodged": result["dodged"],
+    }
+    self._finish_action(actor_id, self.balance["dinara_attack_recovery"])
+    return True
+
+
+def _evt005_group_use_potion(self, target_id):
+    actor_id = self.current_actor_id
+    if actor_id not in ("player", "dinara") or self.potion_count <= 0:
+        return False
+    if getattr(self, "item_used_this_round", False):
+        return False
+    if not self.alive(target_id) or self.actors[target_id]["team"] != "ally":
+        return False
+    target = self.actors[target_id]
+    amount = max(1, int(round(target["max_hp"] * self.balance["potion_heal_percent"])))
+    healed = min(amount, target["max_hp"] - target["hp"])
+    if healed <= 0:
+        return False
+    target["hp"] += healed
+    self.potion_count -= 1
+    self.item_used_this_round = True
+    self.last_event = {"kind": "heal", "target": target_id, "amount": healed}
+    self.last_action_event = {
+        "kind": "heal", "actor": actor_id, "target": target_id,
+        "amount": healed, "bonus_action": True,
+    }
+    # Предмет - отдельное групповое действие и не расходует личный ход.
+    return True
+
+
+EVT005BattleEngine.__init__ = _evt005_grouped_init
+EVT005BattleEngine.advance_to_next_turn = _evt005_group_advance_to_next_turn
+EVT005BattleEngine._finish_action = _evt005_group_finish_action
+EVT005BattleEngine.initiative_order = _evt005_group_initiative_order
+EVT005BattleEngine.dinara_attack = _evt005_group_dinara_attack
+EVT005BattleEngine.use_potion = _evt005_group_use_potion
+
+
+# EVT005_ACTIVE_COMBAT_TIMING_V1
+# EVT005_ACTIVE_TIMING_ACCESSIBILITY_V2
+class _EVT005ReactionPending(Exception):
+    """Останавливает обработчик AI на точке физического удара гоблина."""
+
+
+_EVT005_ORIGINAL_DAMAGE = EVT005BattleEngine._damage
+
+
+def _evt005_timed_reaction_damage(self, attacker_id, target_id, raw_damage,
+                                  damage_type="physical", can_crit=True):
+    if attacker_id in ("player", "dinara") and damage_type == "physical":
+        multiplier = float(getattr(self, "_evt005_next_attack_multiplier", 1.0))
+        if multiplier != 1.0:
+            raw_damage = float(raw_damage) * multiplier
+            uses_left = int(getattr(self, "_evt005_next_attack_multiplier_hits", 1)) - 1
+            if uses_left <= 0:
+                self._evt005_next_attack_multiplier = 1.0
+                self._evt005_next_attack_multiplier_hits = 0
+            else:
+                self._evt005_next_attack_multiplier_hits = uses_left
+
+    if (attacker_id in ("goblin_1", "goblin_2")
+            and damage_type == "physical"
+            and not getattr(self, "_evt005_reaction_resolving", False)):
+        self._evt005_pending_reaction = {
+            "attacker": attacker_id,
+            "target": target_id,
+            "raw_damage": float(raw_damage),
+            "damage_type": damage_type,
+            "can_crit": bool(can_crit),
+        }
+        raise _EVT005ReactionPending()
+
+    return _EVT005_ORIGINAL_DAMAGE(
+        self, attacker_id, target_id, raw_damage,
+        damage_type=damage_type, can_crit=can_crit,
+    )
+
+
+def _evt005_resolve_reaction(self, quality):
+    pending = getattr(self, "_evt005_pending_reaction", None)
+    if not pending:
+        return None
+
+    attacker_id = pending["attacker"]
+    target_id = pending["target"]
+    raw_damage = pending["raw_damage"]
+    quality = quality if quality in ("blocked", "perfect", "miss") else "miss"
+    damage_scale = {"blocked": 0.45, "perfect": 0.15, "miss": 1.0}[quality]
+
+    self._evt005_reaction_resolving = True
+    try:
+        result = _EVT005_ORIGINAL_DAMAGE(
+            self, attacker_id, target_id, raw_damage * damage_scale,
+            damage_type=pending["damage_type"], can_crit=pending["can_crit"],
+        )
+    finally:
+        self._evt005_reaction_resolving = False
+        self._evt005_pending_reaction = None
+
+    bleed_applied = False
+    if quality != "perfect" and result.get("damage", 0) and self.random.random() < self.balance["bleed_chance"]:
+        self._apply_bleed(target_id)
+        bleed_applied = True
+
+    counter_damage = 0
+    if quality == "perfect" and result.get("damage", 0) and self.alive(target_id) and self.alive(attacker_id):
+        counter_raw = self._physical_attack_value(target_id, 0.55)
+        counter_result = _EVT005_ORIGINAL_DAMAGE(
+            self, target_id, attacker_id, counter_raw,
+            damage_type="physical", can_crit=False,
+        )
+        counter_damage = int(counter_result.get("damage", 0))
+
+    event = {
+        "kind": "attack",
+        "attacker": attacker_id,
+        "target": target_id,
+        "damage": int(result.get("damage", 0)),
+        "critical": bool(result.get("critical", False)),
+        "dodged": bool(result.get("dodged", False)),
+        "bleed": bleed_applied,
+        "reaction": quality,
+        "blocked": quality in ("blocked", "perfect"),
+        "perfect_block": quality == "perfect",
+        "counterattack_damage": counter_damage,
+        "counterattack_target": attacker_id if counter_damage else None,
+    }
+    self.last_action_event = event
+    if bleed_applied:
+        self.log.append(
+            f"{self.actors[attacker_id]['name']} накладывает кровотечение "
+            f"на {self.actors[target_id]['name']}."
+        )
+    self.log.append(
+        f"{self.actors[attacker_id]['name']} атакует {self.actors[target_id]['name']} ржавым тесаком."
+    )
+    self._finish_action(attacker_id, self.balance["goblin_attack_recovery"])
+    return event
+
+
+EVT005BattleEngine._damage = _evt005_timed_reaction_damage
+EVT005BattleEngine.resolve_reaction = _evt005_resolve_reaction
+
+
+
+# EVT005_RADIAL_BATTLE_UI_V1
+
+def _evt005_radial_menu_center(width, height, actor_id=None):
+    """Place the command wheel around the currently active party member."""
+    anchors = {
+        "player": (0.195, 0.560),
+        "dinara": (0.390, 0.560),
+    }
+    x_ratio, y_ratio = anchors.get(actor_id, anchors["player"])
+    return int(round(width * x_ratio)), int(round(height * y_ratio))
+def _evt005_radial_menu_rects(width, height, count, mode="commands", actor_id=None):
+    """Return radial hitboxes orbiting the active character, in command order."""
+    count = max(0, int(count))
+    if count == 0:
+        return []
+    center_x, center_y = _evt005_radial_menu_center(width, height, actor_id)
+    if mode == "commands":
+        size = 60
+        if count == 4:
+            radius = 108
+            angles = (-135, -45, 45, 135)
+        elif count == 3:
+            radius = 104
+            angles = (-90, 30, 150)
+        else:
+            radius = 96
+            angles = tuple(-126 + index * 360.0 / count for index in range(count))
+    else:
+        size = 54
+        radius = 90 if count >= 5 else 98
+        if count == 4:
+            angles = (-135, -45, 45, 135)
+        else:
+            angles = tuple(-90 + index * 360.0 / count for index in range(count))
+    rects = []
+    for angle in angles:
+        radians = math.radians(angle)
+        cx = int(round(center_x + math.cos(radians) * radius))
+        cy = int(round(center_y + math.sin(radians) * radius))
+        rects.append(pygame.Rect(cx - size // 2, cy - size // 2, size, size))
+    return rects
 def _evt005_hit_test_enemy(mouse_pos, enemy_hitboxes):
     """Return the living enemy under the cursor using shared screen hitboxes."""
     mouse_x, mouse_y = mouse_pos
@@ -2801,6 +3189,19 @@ def _evt005_hit_test_enemy(mouse_pos, enemy_hitboxes):
         if left <= mouse_x < right and top <= mouse_y < bottom:
             return enemy_id
     return None
+
+
+def _evt005_hit_test_actor(mouse_pos, actor_hitboxes):
+    """Return the first actor whose explicit Pygame hitbox contains the mouse."""
+    for actor_id, rect in actor_hitboxes:
+        if rect.collidepoint(mouse_pos):
+            return actor_id
+    return None
+
+
+def _evt005_active_actor_anchor(actor_id):
+    """Battlefield foot coordinates for controllable party members."""
+    return {"player": (190, 390), "dinara": (375, 390)}.get(actor_id)
 
 
 def _evt005_battle_self_test():
@@ -2822,21 +3223,45 @@ def _evt005_battle_self_test():
     engine.actors["player"]["alive"] = False
     assert engine.check_result() == "defeat"
 
-    # Проверяем: кровотечение обходит защиту и снимает ровно тик урона.
+    # Проверяем групповой порядок, периодический урон, ручной ход Динары и бонусное зелье.
     engine = EVT005BattleEngine("Тестовый воин")
-    goblin = engine.actors["goblin_1"]
-    goblin["bleed_turns"] = 1
-    goblin["toughness"] = 100.0
-    goblin["physical_guard"] = 0.95
-    before = goblin["hp"]
-    goblin["ready_at"] = 1.0
-    # Подвинем союзников позже, чтобы гоблин стал ближайшим участником.
-    engine.actors["player"]["ready_at"] = 9000.0
-    engine.actors["dinara"]["ready_at"] = 9000.0
-    engine.actors["goblin_2"]["ready_at"] = 9000.0
-    actor_id = engine.advance_to_next_turn()
-    assert actor_id == "goblin_1"
-    assert goblin["hp"] == before - engine.balance["bleed_damage"]
+    player = engine.actors["player"]
+    player["bleed_turns"] = 1
+    before = player["hp"]
+    assert engine.advance_to_next_turn() == "player"
+    assert engine.group_phase == "player"
+    assert engine.group_round == 1
+    assert player["hp"] == before - engine.balance["bleed_damage"]
+
+    # Одно зелье за раунд не расходует ход ни игрока, ни Динары.
+    player["hp"] = 60
+    assert engine.use_potion("player")
+    assert player["hp"] == 102
+    assert engine.current_actor_id == "player"
+    assert engine.item_used_this_round
+    assert not engine.use_potion("dinara")
+    assert engine.potion_count == 0
+
+    # После действия игрока управление переходит к Динаре, затем к гоблинам.
+    engine.random.random = lambda: 1.0
+    assert engine.player_attack("goblin_1")
+    assert engine.current_actor_id == "dinara"
+    assert engine.group_phase == "dinara"
+    assert engine.dinara_attack("goblin_1")
+    assert engine.current_actor_id == "goblin_1"
+    assert engine.group_phase == "enemies"
+    try:
+        engine.goblin_ai_action("goblin_1")
+    except _EVT005ReactionPending:
+        engine.resolve_reaction("miss")
+    assert engine.current_actor_id == "goblin_2"
+    try:
+        engine.goblin_ai_action("goblin_2")
+    except _EVT005ReactionPending:
+        engine.resolve_reaction("miss")
+    assert engine.current_actor_id == "player"
+    assert engine.group_round == 2
+    assert not engine.item_used_this_round
 
     # Проверяем: нулевая выносливость даёт базовой атаке ровно 1 урон,
     # не тратя ресурс и не блокируя возможность действия.
@@ -2933,8 +3358,148 @@ def _evt005_battle_self_test():
     engine.current_actor_id = "goblin_1"
     engine.actors["goblin_1"]["hp"] = engine.actors["goblin_1"]["max_hp"]
     engine._start_skill_cooldown("goblin_1", "goblin_inspire")
-    assert engine.goblin_ai_action("goblin_1")
+    try:
+        engine.goblin_ai_action("goblin_1")
+    except _EVT005ReactionPending:
+        engine.resolve_reaction("miss")
     assert engine.last_action_event["kind"] == "attack"
+
+
+    # Active physical attacks apply their timing multiplier only to the next hit.
+    engine = EVT005BattleEngine("Тестовый воин")
+    engine.random.random = lambda: 1.0
+    engine.actors["player"]["crit_chance"] = 0.0
+    engine.actors["goblin_1"]["agility"] = 0.0
+    engine.actors["goblin_1"]["toughness"] = 0.0
+    engine._evt005_next_attack_multiplier = 1.25
+    before = engine.actors["goblin_1"]["hp"]
+    timed_hit = engine._damage("player", "goblin_1", 20.0)
+    assert timed_hit["damage"] == 25
+    assert engine.actors["goblin_1"]["hp"] == before - 25
+    assert engine._evt005_next_attack_multiplier == 1.0
+
+    # Strong area attacks can apply the timing reward to each target in the same action.
+    engine = EVT005BattleEngine("Тестовый воин")
+    engine.random.random = lambda: 1.0
+    engine.actors["player"]["crit_chance"] = 0.0
+    for target_id in ("goblin_1", "goblin_2"):
+        engine.actors[target_id]["agility"] = 0.0
+        engine.actors[target_id]["toughness"] = 0.0
+    engine._evt005_next_attack_multiplier = 1.25
+    engine._evt005_next_attack_multiplier_hits = 2
+    before_1 = engine.actors["goblin_1"]["hp"]
+    before_2 = engine.actors["goblin_2"]["hp"]
+    assert engine._damage("player", "goblin_1", 20.0)["damage"] == 25
+    assert engine._damage("player", "goblin_2", 20.0)["damage"] == 25
+    assert engine.actors["goblin_1"]["hp"] == before_1 - 25
+    assert engine.actors["goblin_2"]["hp"] == before_2 - 25
+    assert engine._evt005_next_attack_multiplier == 1.0
+
+    # Goblin attacks pause at the damage boundary; a perfect block counterattacks.
+    engine = EVT005BattleEngine("Тестовый воин")
+    engine.random.random = lambda: 1.0
+    engine.current_actor_id = "goblin_1"
+    try:
+        engine.goblin_ai_action("goblin_1")
+    except _EVT005ReactionPending:
+        pass
+    else:
+        raise AssertionError("Goblin basic attack did not open a reaction window")
+    assert engine._evt005_pending_reaction["attacker"] == "goblin_1"
+    reaction_event = engine.resolve_reaction("perfect")
+    assert reaction_event["perfect_block"]
+    assert reaction_event["blocked"]
+    assert reaction_event["counterattack_damage"] > 0
+    assert engine.current_actor_id in ("player", "dinara", "goblin_2")
+
+    # Radial menu geometry stays inside the game window and its nodes do not overlap.
+    for radial_mode, radial_count in (("commands", 4), ("commands", 3), ("skills", 6), ("items", 3)):
+        radial_rects = _evt005_radial_menu_rects(960, 540, radial_count, radial_mode)
+        assert len(radial_rects) == radial_count
+        assert all(rect.left >= 0 and rect.top >= 0 and rect.right <= 960 and rect.bottom <= 540
+                   for rect in radial_rects)
+        for left_index in range(len(radial_rects)):
+            for right_index in range(left_index + 1, len(radial_rects)):
+                assert not radial_rects[left_index].colliderect(radial_rects[right_index])
+
+    # Reference layout: wheel follows the active party member and stays clear of the context panel.
+    player_center = _evt005_radial_menu_center(960, 576, "player")
+    dinara_center = _evt005_radial_menu_center(960, 576, "dinara")
+    assert player_center[0] < dinara_center[0]
+    assert player_center != dinara_center
+    for actor_id in ("player", "dinara"):
+        for radial_mode, radial_count in (("commands", 4), ("commands", 3),
+                                          ("skills", 5), ("skills", 6), ("items", 3)):
+            radial_rects = _evt005_radial_menu_rects(960, 576, radial_count, radial_mode, actor_id)
+            assert len(radial_rects) == radial_count
+            assert all(rect.left >= 0 and rect.top >= 0 and rect.right <= 960 and rect.bottom <= 576
+                       for rect in radial_rects)
+            for left_index in range(len(radial_rects)):
+                for right_index in range(left_index + 1, len(radial_rects)):
+                    assert not radial_rects[left_index].colliderect(radial_rects[right_index])
+            # The lower command node must remain clear of the contextual description card.
+            assert max(rect.bottom for rect in radial_rects) < 450
+
+    # Combat HUD geometry at the game's 960x576 reference resolution.
+    party_panel = pygame.Rect(12, 12, 360, 116)
+    potion_panel = pygame.Rect(386, 14, 140, 32)
+    turn_panel = pygame.Rect(960 - 190, 12, 178, 36)
+    goblin_one_panel = pygame.Rect(660 - 78, 148, 156, 39)
+    goblin_two_panel = pygame.Rect(840 - 78, 148, 156, 39)
+    hud_panels = (party_panel, potion_panel, turn_panel, goblin_one_panel, goblin_two_panel)
+    assert all(rect.left >= 0 and rect.top >= 0 and rect.right <= 960 and rect.bottom <= 576
+               for rect in hud_panels)
+    assert not party_panel.colliderect(potion_panel)
+    assert not potion_panel.colliderect(turn_panel)
+    assert not goblin_one_panel.colliderect(goblin_two_panel)
+
+    # Direct target-selection hit testing: enemy HP cards and ally portraits/sprites.
+    enemy_hp_one = pygame.Rect(660 - 78, 148, 156, 39).inflate(5, 5)
+    enemy_sprite_one = pygame.Rect(610, 190, 155, 215).inflate(12, 12)
+    assert _evt005_hit_test_actor((660, 165), [("goblin_1", enemy_hp_one)]) == "goblin_1"
+    assert _evt005_hit_test_actor((690, 300), [("goblin_1", enemy_sprite_one)]) == "goblin_1"
+    ally_player_row = pygame.Rect(14, 17, 356, 52)
+    ally_dinara_row = pygame.Rect(14, 70, 356, 53)
+    assert _evt005_hit_test_actor((180, 42), [("player", ally_player_row), ("dinara", ally_dinara_row)]) == "player"
+    assert _evt005_hit_test_actor((180, 95), [("player", ally_player_row), ("dinara", ally_dinara_row)]) == "dinara"
+    assert _evt005_hit_test_actor((500, 500), [("player", ally_player_row), ("dinara", ally_dinara_row)]) is None
+
+    # Active party-member indicators are anchored only to controllable heroes.
+    assert _evt005_active_actor_anchor("player") == (190, 390)
+    assert _evt005_active_actor_anchor("dinara") == (375, 390)
+    assert _evt005_active_actor_anchor("goblin_1") is None
+    assert _evt005_active_actor_anchor(None) is None
+
+    # Goblin direct attack power: strength 11 gives 13.35 raw physical damage.
+    engine = EVT005BattleEngine("Тестовый баланс")
+    goblin = engine.actors["goblin_1"]
+    assert goblin["strength"] == 11
+    assert round(engine._physical_attack_value("goblin_1"), 2) == 13.35
+    goblin["crit_chance"] = 0.0
+    player = engine.actors["player"]
+    player["agility"] = 0.0
+    player["toughness"] = 0.0
+    player["physical_guard"] = 0.0
+    hp_before = player["hp"]
+    # Bypass the active reaction wrapper for this deterministic arithmetic self-test.
+    # The wrapper deliberately raises _EVT005ReactionPending during live combat.
+    hit = _EVT005_ORIGINAL_DAMAGE(
+        engine, "goblin_1", "player", engine._physical_attack_value("goblin_1"),
+        damage_type="physical", can_crit=False,
+    )
+    assert hit["damage"] == 13
+    assert player["hp"] == hp_before - 13
+
+    # HUD V2 geometry: enemy panels are separated and remain inside 960x540.
+    enemy_one_hud = (690 - 73, 148, 146, 39)
+    enemy_two_hud = (845 - 73, 148, 146, 39)
+    assert enemy_one_hud[0] >= 0 and enemy_two_hud[0] + enemy_two_hud[2] <= 960
+    assert enemy_one_hud[0] + enemy_one_hud[2] < enemy_two_hud[0]
+    assert enemy_one_hud[0] + enemy_one_hud[2] // 2 == 690
+    assert enemy_two_hud[0] + enemy_two_hud[2] // 2 == 845
+    potion_hud = pygame.Rect(386, 14, 140, 32)
+    turn_hud = pygame.Rect(960 - 202, 12, 190, 42)
+    assert not potion_hud.colliderect(turn_hud)
 
     return True
 
@@ -3131,10 +3696,14 @@ def main():
     battle_goblin_bark = {"actor_id": None, "text": "", "timer": 0.0}
     battle_ui_mode = "commands"
     battle_selected_command = 0
+    battle_tutorial_hint_seen = set()
+    battle_tutorial_hint_timers = {"commands": 0.0, "target": 0.0, "ally_target": 0.0}
     battle_selected_skill = 0
     battle_selected_target_index = 0
     battle_selected_ally_index = 0
     battle_pending_action = None
+    battle_attack_timing = {"active": False, "resolving": False, "actor": None, "target_id": None, "target_index": 0, "action": None, "ui_mode": "target", "elapsed": 0.0, "duration": 1.30}
+    battle_reaction_timing = {"active": False, "actor": None, "elapsed": 0.0, "duration": 1.15}
     battle_spell_flash = {
         "type": None, "row": 0, "effect_key": None, "targets": [],
         "timer": 0.0, "duration": 0.0, "spell": "", "frame_ticks": BATTLE_VFX_FALLBACK_FRAME_TICKS,
@@ -3595,6 +4164,8 @@ def main():
         battle_selected_target = None
         battle_selected_target_timer = 0.0
         battle_pending_action = None
+        battle_attack_timing.update({"active": False, "resolving": False, "actor": None, "target_id": None, "target_index": 0, "action": None, "ui_mode": "target", "elapsed": 0.0, "duration": 1.30})
+        battle_reaction_timing.update({"active": False, "actor": None, "elapsed": 0.0, "duration": 1.15})
         battle_spell_flash.update({
             "type": None, "row": 0, "effect_key": None, "targets": [],
             "timer": 0.0, "duration": 0.0, "spell": "", "frame_ticks": BATTLE_VFX_FALLBACK_FRAME_TICKS,
@@ -4226,6 +4797,8 @@ def main():
     def battle_menu_labels(mode=None):
         mode = mode or battle_ui_mode
         if mode == "commands":
+            if battle_engine is not None and battle_engine.current_actor_id == "dinara":
+                return ["Атака скалкой", "Предметы", "Защита"]
             return ["Атака", "Навыки", "Предметы", "Защита"]
         if mode == "skills":
             menus = {
@@ -4279,10 +4852,11 @@ def main():
     def battle_menu_rects(mode=None):
         mode = mode or battle_ui_mode
         labels = battle_menu_labels(mode)
-        if mode == "commands":
-            return [pygame.Rect(12 + i * 212, HEIGHT - 70, 205, 55) for i in range(len(labels))]
-        if mode in ("skills", "mage_fire", "mage_ice", "mage_arcane"):
-            return [pygame.Rect(12 + (i % 3) * 315, HEIGHT - 122 + (i // 3) * 56, 300, 50) for i in range(len(labels))]
+        if mode in ("commands", "skills", "mage_fire", "mage_ice", "mage_arcane", "items"):
+            return _evt005_radial_menu_rects(
+                WIDTH, HEIGHT, len(labels), mode,
+                battle_engine.current_actor_id if battle_engine else "player",
+            )
         if mode == "target":
             count = len(labels) - 1
             row_rects = [pygame.Rect(650, 330 + i * 65, 260, 58) for i in range(count)]
@@ -4293,130 +4867,324 @@ def main():
             return row_rects + [pygame.Rect(12, HEIGHT - 70, 205, 55)]
         return [pygame.Rect(12 + i * 207, HEIGHT - 70, 200, 55) for i in range(len(labels))]
 
+    def battle_menu_description(label):
+        descriptions = {
+            "Атака": "Выберите противника для основной атаки вашего класса.",
+            "Навыки": "Откройте классовые способности и специальные приёмы.",
+            "Предметы": "Используйте общий запас зелий. Предмет не расходует ход, но доступен один раз за раунд.",
+            "Защита": "Займите защитную позицию и уменьшите входящий физический урон.",
+            "Атака скалкой": "Динара выбирает противника и наносит удар скалкой.",
+            "Лечить героя": "Использовать групповое зелье на главном герое.",
+            "Лечить Динару": "Использовать групповое зелье на Динаре.",
+            "Базовая атака мечом": "Основной удар Воина. Точный тайминг повышает урон.",
+            "Круговая атака": "Физическая атака по всем живым противникам.",
+            "Блок мечом": "Заранее усилить защиту Воина от физических ударов.",
+            "Берсерк": "Усиливает атаки и критические показатели. Доступен при HP не выше 25%.",
+            "Ядовитый клинок": "Атака одной цели с наложением яда.",
+            "Веер клинков": "Массовая атака отравленными клинками.",
+            "Прыжок в тень": "Скрывает Плута от выбора целью противниками.",
+            "Удар по голове": "Сильный удар, способный оглушить противника.",
+            "Удар молотом": "Базовая физическая атака Паладина.",
+            "Щит веры": "Снижает физический и магический урон по Паладину.",
+            "Святая молитва — цель": "Восстанавливает здоровье одному выбранному союзнику.",
+            "Святая молитва — группа": "Восстанавливает здоровье всем живым союзникам.",
+            "Гнев света": "Провоцирует противников и перенаправляет их атаки на Паладина.",
+            "Школа огня": "Огненные заклинания: прямой урон, горение и массовые атаки.",
+            "Школа льда": "Ледяные заклинания: урон, контроль и защитная броня.",
+            "Школа арканы": "Арканические заклинания: урон, восстановление маны и срыв действий.",
+            "Огненный шар": "Направленная огненная атака по одной цели.",
+            "Пылающая волна": "Массовая огненная атака по всем противникам.",
+            "Клеймо пламени": "Огненная атака с периодическим уроном от горения.",
+            "Метеоритный дождь": "Мощная массовая атака огненной магией.",
+            "Ледяная стрела": "Направленная ледяная атака по одной цели.",
+            "Ледяной шторм": "Массовая ледяная атака.",
+            "Ледяные оковы": "Ледяной удар, способный оглушить цель.",
+            "Ледяная броня": "Создаёт на Маге защиту от физических и магических ударов.",
+            "Арканический разряд": "Направленная арканическая атака по одной цели.",
+            "Цепная молния": "Массовая арканическая атака.",
+            "Похищение маны": "Наносит арканический урон и восстанавливает ману Магу.",
+            "Временной разлом": "Арканический удар, который срывает следующее действие цели.",
+            "Назад": "Вернуться к предыдущему меню.",
+        }
+        return descriptions.get(label, "Выберите действие. Подробности появятся здесь.")
+
+    def battle_menu_cost_text(label):
+        if battle_engine is None:
+            return ""
+        player = battle_engine.actors.get("player", {})
+        cost_specs = {
+            "Базовая атака мечом": ("basic_attack_stamina", "ST"),
+            "Круговая атака": ("circle_attack_stamina", "ST"),
+            "Блок мечом": ("sword_block_stamina", "ST"),
+            "Берсерк": ("berserk_stamina", "ST"),
+            "Ядовитый клинок": (None, "ST", 12),
+            "Веер клинков": (None, "ST", 30),
+            "Прыжок в тень": (None, "ST", 22),
+            "Удар по голове": (None, "ST", 24),
+            "Щит веры": ("paladin_faith_shield_mp", "MP"),
+            "Святая молитва — цель": ("paladin_holy_prayer_single_mp", "MP"),
+            "Святая молитва — группа": ("paladin_holy_prayer_group_mp", "MP"),
+            "Гнев света": ("paladin_wrath_mp", "MP"),
+            "Огненный шар": ("mage_fireball_mp", "MP"),
+            "Пылающая волна": ("mage_flame_wave_mp", "MP"),
+            "Клеймо пламени": ("mage_burning_mark_mp", "MP"),
+            "Метеоритный дождь": ("mage_meteor_rain_mp", "MP"),
+            "Ледяная стрела": ("mage_ice_shard_mp", "MP"),
+            "Ледяной шторм": ("mage_frost_storm_mp", "MP"),
+            "Ледяные оковы": ("mage_ice_chains_mp", "MP"),
+            "Ледяная броня": ("mage_ice_armor_mp", "MP"),
+            "Арканический разряд": ("mage_arcane_bolt_mp", "MP"),
+            "Цепная молния": ("mage_chain_lightning_mp", "MP"),
+            "Похищение маны": ("mage_mana_siphon_mp", "MP"),
+            "Временной разлом": ("mage_time_rift_mp", "MP"),
+        }
+        if label == "Атака":
+            if battle_engine.player_class == "warrior":
+                key, unit, fixed = "basic_attack_stamina", "ST", None
+            elif battle_engine.player_class == "rogue":
+                key, unit, fixed = None, "ST", 12
+            else:
+                return ""
+        else:
+            spec = cost_specs.get(label)
+            if spec is None:
+                if label == "Предметы":
+                    used = getattr(battle_engine, "item_used_this_round", False)
+                    return f"Зелий: {battle_engine.potion_count}" + (" · уже использовано в этом раунде" if used else "")
+                return ""
+            key, unit = spec[0], spec[1]
+            fixed = spec[2] if len(spec) > 2 else None
+        amount = int(battle_engine.balance.get(key, 0)) if key else int(fixed or 0)
+        if not amount:
+            return ""
+        current = int(player.get("stamina", 0) if unit == "ST" else player.get("mp", 0))
+        return f"Стоимость: {amount} {unit} · доступно: {current}"
+
+    def battle_menu_cooldown_text(label):
+        if battle_engine is None or battle_engine.current_actor_id != "player":
+            return ""
+        cooldown_key = battle_menu_cooldown_key(label)
+        if not cooldown_key:
+            return ""
+        left = battle_engine.skill_cooldown_remaining("player", cooldown_key)
+        return f"КД: {left}" if left > 0 else ""
+
     def draw_battle_hud(surface):
+        # EVT005_HUD_FINISHING_V2
         if battle_engine is None:
             return
-        hud = pygame.Rect(12, 12, 290, 54)
-        pygame.draw.rect(surface, (12, 16, 29), hud, border_radius=6)
-        pygame.draw.rect(surface, PANEL_OUTER_BORDER, hud, 1, border_radius=6)
-        actor = battle_engine.get_actor("player")
-        player_portrait = battle_portraits.get(battle_engine.player_class)
-        if player_portrait is not None:
-            player_portrait = fit_image(player_portrait, 40, 40)
-            surface.blit(player_portrait, (hud.x + 6, hud.y + 7))
-        resource_line = (
-            f"MP: {int(actor['mp'])}/{actor['max_mp']}"
-            if actor.get("max_mp", 0) > 0
-            else f"ST: {int(actor['stamina'])}/{actor['max_stamina']}"
+        tutorial_mode = battle_ui_mode if battle_ui_mode in ("commands", "target", "ally_target") else None
+        if tutorial_mode is not None and tutorial_mode not in battle_tutorial_hint_seen:
+            battle_tutorial_hint_seen.add(tutorial_mode)
+            battle_tutorial_hint_timers[tutorial_mode] = 4.0
+        # EVT005_COMBATANT_STATUS_HUD_V1
+        # Party status is grouped in the upper-left, like the reference game.
+        player_label = {"warrior": "ВОИН", "rogue": "ПЛУТ", "paladin": "ПАЛАДИН", "mage": "МАГ"}.get(
+            battle_engine.player_class, "ИГРОК"
         )
-        lines = [f"HP: {actor['hp']}/{actor['max_hp']}", resource_line]
-        for idx, line in enumerate(lines):
-            rendered = small_font.render(line, True, TEXT_COLOR if idx == 0 else GOLD)
-            surface.blit(rendered, (hud.x + 54, hud.y + 7 + idx * 22))
+        party_panel = pygame.Rect(12, 12, 360, 116)
+        pygame.draw.rect(surface, (12, 16, 29), party_panel, border_radius=7)
+        pygame.draw.rect(surface, PANEL_OUTER_BORDER, party_panel, 1, border_radius=7)
 
-        potion_text = small_font.render(f"Зелье группы: {battle_engine.potion_count}", True, GOLD)
-        surface.blit(potion_text, (hud.right + 16, hud.y + 16))
-
-        # Очередь инициативы: порядок обновляется после каждого действия.
-        queue_ids = battle_engine.initiative_order()
-        queue_rect = pygame.Rect(620, 12, 328, 48)
-        pygame.draw.rect(surface, (12, 16, 29), queue_rect, border_radius=5)
-        pygame.draw.rect(surface, PANEL_INNER_BORDER, queue_rect, 1, border_radius=5)
-        player_label = {"warrior": "ВОИН", "rogue": "ПЛУТ", "paladin": "ПАЛАДИН", "mage": "МАГ"}.get(battle_engine.player_class, "ИГРОК")
-        labels = {"player": player_label, "dinara": "ДИНАРА", "goblin_1": "Г1", "goblin_2": "Г2"}
-        portrait_keys = {
-            "player": battle_engine.player_class, "dinara": "dinara",
-            "goblin_1": "goblin", "goblin_2": "goblin",
-        }
-        x = queue_rect.x + 8
-        for actor_id in queue_ids:
-            label = labels[actor_id]
-            selected = actor_id == battle_engine.current_actor_id
-            rect = pygame.Rect(x, queue_rect.y + 8, 72 if actor_id in ("player", "dinara") else 42, 30)
-            pygame.draw.rect(surface, (75, 66, 43) if selected else (35, 43, 59), rect, border_radius=4)
-            portrait_source = battle_portraits.get(portrait_keys[actor_id])
-            if portrait_source is not None:
-                mini = fit_image(portrait_source, 23, 23)
-                surface.blit(mini, (rect.x + 3, rect.centery - mini.get_height() // 2))
-            text_s = tooltip_font.render(label, True, GOLD if selected else TEXT_COLOR)
-            surface.blit(text_s, text_s.get_rect(center=(rect.centerx + 10, rect.centery)))
-            x += rect.width + 4
-
-        # Союзники слева, противники справа; HP отображается сердцами.
-        def hearts(actor_id, center, label):
+        # One compact row for the hero and one for Dinara.
+        party_rows = (
+            ("player", player_label, battle_engine.player_class),
+            ("dinara", "ДИНАРА", "dinara"),
+        )
+        for row_index, (actor_id, actor_label, portrait_key) in enumerate(party_rows):
             combatant = battle_engine.actors[actor_id]
-            rect = pygame.Rect(center[0] - 84, center[1] - 18, 168, 52)
-            pygame.draw.rect(surface, (12, 16, 29), rect, border_radius=5)
-            pygame.draw.rect(surface, PANEL_INNER_BORDER, rect, 1, border_radius=5)
-            portrait_key = {
-                "player": battle_engine.player_class, "dinara": "dinara",
-                "goblin_1": "goblin", "goblin_2": "goblin",
-            }[actor_id]
+            row_y = party_panel.y + 6 + row_index * 53
+            if actor_id == battle_engine.current_actor_id:
+                active_row_rect = pygame.Rect(
+                    party_panel.x + 5, row_y, party_panel.width - 10, 47
+                )
+                pygame.draw.rect(surface, (78, 61, 34), active_row_rect, border_radius=5)
+                pygame.draw.rect(surface, (255, 210, 126), active_row_rect, 2, border_radius=5)
+                active_accent = pygame.Rect(active_row_rect.x + 1, active_row_rect.y + 6, 4, active_row_rect.height - 12)
+                pygame.draw.rect(surface, GOLD, active_accent, border_radius=2)
             portrait_source = battle_portraits.get(portrait_key)
             if portrait_source is not None:
-                card_portrait = fit_image(portrait_source, 38, 38)
-                surface.blit(card_portrait, (rect.x + 4, rect.y + 7))
-            label_s = tooltip_font.render(label, True, GOLD if combatant["alive"] else MUTED_COLOR)
-            surface.blit(label_s, (rect.x + 46, rect.y + 5))
-            hp_pct = combatant["hp"] / combatant["max_hp"] if combatant["max_hp"] else 0
-            filled = max(0, min(5, int(math.ceil(hp_pct * 5))))
-            for i in range(5):
-                color = (220, 65, 75) if i < filled else (85, 85, 92)
-                hx = rect.x + 51 + i * 13
-                hy = rect.y + 35
-                pygame.draw.circle(surface, color, (hx - 2, hy - 2), 2)
-                pygame.draw.circle(surface, color, (hx + 2, hy - 2), 2)
-                pygame.draw.polygon(surface, color, [(hx - 4, hy - 1), (hx + 4, hy - 1), (hx, hy + 4)])
-            hp_s = tooltip_font.render(f"{combatant['hp']}/{combatant['max_hp']}", True, TEXT_COLOR)
-            surface.blit(hp_s, (rect.right - hp_s.get_width() - 5, rect.y + 27))
-            status_entries = []
+                portrait = fit_image(portrait_source, 34, 38)
+                surface.blit(portrait, (party_panel.x + 8, row_y + 5))
+
+            name_color = GOLD if battle_engine.current_actor_id == actor_id else TEXT_COLOR
+            name_surface = tooltip_font.render(actor_label, True, name_color)
+            surface.blit(name_surface, (party_panel.x + 50, row_y + 1))
+
+            hp_ratio = (combatant["hp"] / combatant["max_hp"]) if combatant["max_hp"] else 0.0
+            hp_track = pygame.Rect(party_panel.x + 50, row_y + 19, 134, 7)
+            pygame.draw.rect(surface, (58, 62, 72), hp_track, border_radius=3)
+            hp_fill = hp_track.copy()
+            hp_fill.width = int(round(hp_track.width * max(0.0, min(1.0, hp_ratio))))
+            if hp_fill.width > 0:
+                if hp_ratio > 0.50:
+                    hp_color = (76, 176, 112)
+                elif hp_ratio > 0.25:
+                    hp_color = (220, 166, 70)
+                else:
+                    hp_color = (201, 62, 72)
+                pygame.draw.rect(surface, hp_color, hp_fill, border_radius=3)
+            hp_text = small_font.render(
+                f"{int(combatant['hp'])}/{int(combatant['max_hp'])}", True, TEXT_COLOR
+            )
+            surface.blit(hp_text, (party_panel.x + 190, row_y + 15))
+
+            # The hero has a class resource bar; Dinara has HP only.
+            if actor_id == "player":
+                resource_key = "mp" if combatant.get("max_mp", 0) > 0 else "stamina"
+                resource_max_key = "max_mp" if resource_key == "mp" else "max_stamina"
+                resource_abbr = "MP" if resource_key == "mp" else "ST"
+                resource_color = (77, 153, 220) if resource_key == "mp" else (207, 158, 65)
+                resource_value = int(combatant.get(resource_key, 0))
+                resource_max = max(1, int(combatant.get(resource_max_key, 0)))
+                resource_ratio = resource_value / resource_max
+                resource_label = small_font.render(resource_abbr, True, GOLD)
+                surface.blit(resource_label, (party_panel.x + 50, row_y + 29))
+                resource_track = pygame.Rect(party_panel.x + 76, row_y + 32, 108, 6)
+                pygame.draw.rect(surface, (58, 62, 72), resource_track, border_radius=3)
+                resource_fill = resource_track.copy()
+                resource_fill.width = int(round(resource_track.width * max(0.0, min(1.0, resource_ratio))))
+                if resource_fill.width > 0:
+                    pygame.draw.rect(surface, resource_color, resource_fill, border_radius=3)
+                resource_text = small_font.render(f"{resource_value}/{resource_max}", True, resource_color)
+                surface.blit(resource_text, (party_panel.x + 190, row_y + 27))
+
+        # Ally target previews are shown only while a healing target is requested.
+        if battle_ui_mode == "ally_target":
+            hover_pos = pygame.mouse.get_pos()
+            for ally_id, row_y in (("player", party_panel.y + 6), ("dinara", party_panel.y + 59)):
+                if not battle_engine.alive(ally_id):
+                    continue
+                row_rect = pygame.Rect(party_panel.x + 2, row_y, party_panel.width - 4, 52)
+                if row_rect.collidepoint(hover_pos):
+                    pygame.draw.rect(surface, GOLD, row_rect, 2, border_radius=5)
+
+        # Shared potion count: clear label and a separate, easy-to-scan counter.
+        potion_rect = pygame.Rect(386, 14, 140, 32)
+        pygame.draw.rect(surface, (12, 16, 29), potion_rect, border_radius=6)
+        pygame.draw.rect(surface, PANEL_INNER_BORDER, potion_rect, 1, border_radius=6)
+        potion_label = small_font.render("ЗЕЛЬЯ", True, TEXT_COLOR)
+        surface.blit(potion_label, (potion_rect.x + 13, potion_rect.centery - potion_label.get_height() // 2))
+        potion_badge = pygame.Rect(potion_rect.right - 35, potion_rect.y + 4, 27, 24)
+        pygame.draw.rect(surface, (59, 48, 31), potion_badge, border_radius=5)
+        pygame.draw.rect(surface, GOLD, potion_badge, 1, border_radius=5)
+        potion_count_text = tooltip_font.render(str(max(0, int(battle_engine.potion_count))), True, GOLD)
+        surface.blit(potion_count_text, potion_count_text.get_rect(center=potion_badge.center))
+
+        # Group-turn indicator: the active phase is legible at a glance.
+        turn_rect = pygame.Rect(WIDTH - 202, 12, 190, 42)
+        pygame.draw.rect(surface, (12, 16, 29), turn_rect, border_radius=6)
+        round_number = int(getattr(battle_engine, "group_round", 1))
+        current_actor = battle_engine.current_actor_id
+        enemy_phase = current_actor in ("goblin_1", "goblin_2")
+        if current_actor == "player":
+            turn_caption = player_label
+        elif current_actor == "dinara":
+            turn_caption = "ДИНАРА"
+        elif enemy_phase:
+            turn_caption = "ГОБЛИНЫ"
+        else:
+            turn_caption = "ПЕРЕХОД ХОДА"
+        turn_accent = (211, 92, 72) if enemy_phase else GOLD
+        pygame.draw.rect(surface, turn_accent, pygame.Rect(turn_rect.x, turn_rect.y + 5, 4, turn_rect.height - 10), border_radius=2)
+        pygame.draw.rect(surface, PANEL_INNER_BORDER, turn_rect, 1, border_radius=6)
+        round_surface = small_font.render(f"РАУНД {round_number}", True, GOLD)
+        actor_surface = tooltip_font.render(f"ХОД: {turn_caption}", True, TEXT_COLOR)
+        surface.blit(round_surface, (turn_rect.x + 12, turn_rect.y + 5))
+        surface.blit(actor_surface, (turn_rect.x + 12, turn_rect.y + 22))
+
+        def actor_status_entries(actor_id):
+            combatant = battle_engine.actors[actor_id]
+            entries = []
             if combatant.get("burn_turns", 0):
-                status_entries.append(("burn", combatant["burn_turns"], "Горение"))
+                entries.append(("burn", combatant["burn_turns"], "Горение"))
             if combatant.get("poison_turns", 0):
-                status_entries.append(("poison", combatant["poison_turns"], "Яд"))
+                entries.append(("poison", combatant["poison_turns"], "Яд"))
             if combatant.get("bleed_turns", 0):
-                status_entries.append(("bleed", combatant["bleed_turns"], "Кровотечение"))
+                entries.append(("bleed", combatant["bleed_turns"], "Кровотечение"))
             if combatant.get("stun_turns", 0):
-                status_entries.append(("stun", combatant["stun_turns"], "Оглушение"))
+                entries.append(("stun", combatant["stun_turns"], "Оглушение"))
             if combatant.get("stun_immunity_turns", 0):
-                status_entries.append(("shield", combatant["stun_immunity_turns"], "Иммунитет к оглушению"))
+                entries.append(("shield", combatant["stun_immunity_turns"], "Иммунитет к оглушению"))
             if combatant.get("hidden_turns", 0):
-                status_entries.append(("hidden", combatant["hidden_turns"], "Скрытность"))
+                entries.append(("hidden", combatant["hidden_turns"], "Скрытность"))
             if combatant.get("faith_shield_hits_left", 0):
                 shield_label = combatant.get("shield_label", "Защита")
                 shield_icon_key = "faith_shield" if shield_label == "Щит веры" else "shield"
-                status_entries.append((shield_icon_key, combatant["faith_shield_hits_left"], shield_label))
+                entries.append((shield_icon_key, combatant["faith_shield_hits_left"], shield_label))
             taunt_left = battle_engine.taunt_turns_by_enemy.get(actor_id, 0)
             if taunt_left:
-                status_entries.append(("taunt", taunt_left, "Провокация"))
+                entries.append(("taunt", taunt_left, "Провокация"))
+            return entries
 
-            icon_mouse = pygame.mouse.get_pos()
-            for badge_index, (status_key, count, status_label) in enumerate(status_entries[:7]):
-                cell = BATTLE_STATUS_ICON_CELLS.get(status_key)
-                if cell is None:
+        def draw_actor_status_icons(actor_id, start_x, start_y, icon_size=14, max_icons=7):
+            mouse_position = pygame.mouse.get_pos()
+            for badge_index, (status_key, count, status_label) in enumerate(actor_status_entries(actor_id)[:max_icons]):
+                if status_key not in BATTLE_STATUS_ICON_CELLS:
                     continue
                 icon_source = visual_assets["status_icons"].get(status_key)
                 if icon_source is None:
                     continue
-                status_icon = fit_image(icon_source, 16, 16)
-                icon_rect = pygame.Rect(rect.x + 5 + badge_index * 21, rect.bottom + 2, 16, 16)
+                status_icon = fit_image(icon_source, icon_size, icon_size)
+                icon_rect = pygame.Rect(
+                    start_x + badge_index * (icon_size + 2), start_y, icon_size, icon_size
+                )
                 surface.blit(status_icon, icon_rect)
-                count_s = tooltip_font.render(str(count), True, TEXT_COLOR)
-                surface.blit(count_s, (icon_rect.right - count_s.get_width() + 1, icon_rect.bottom - 8))
-                if icon_rect.collidepoint(icon_mouse):
+                count_surface = tooltip_font.render(str(count), True, TEXT_COLOR)
+                surface.blit(
+                    count_surface,
+                    (icon_rect.right - count_surface.get_width() + 1, icon_rect.bottom - 8),
+                )
+                if icon_rect.collidepoint(mouse_position):
                     tip = small_font.render(f"{status_label}: {count}", True, TEXT_COLOR)
                     tip_rect = tip.get_rect(topleft=(icon_rect.x, icon_rect.bottom + 1)).inflate(10, 6)
+                    tip_rect.clamp_ip(pygame.Rect(4, 4, WIDTH - 8, HEIGHT - 8))
                     pygame.draw.rect(surface, (12, 16, 29), tip_rect, border_radius=3)
                     pygame.draw.rect(surface, PANEL_OUTER_BORDER, tip_rect, 1, border_radius=3)
                     surface.blit(tip, tip.get_rect(center=tip_rect.center))
 
+        def draw_enemy_healthbar(actor_id, center_x, top_y, label):
+            combatant = battle_engine.actors[actor_id]
+            if not combatant.get("alive", False):
+                return
+            bar_rect = pygame.Rect(center_x - 73, top_y, 146, 39)
+            pygame.draw.rect(surface, (12, 16, 29), bar_rect, border_radius=5)
+            # Target-mode hover previews the HP panel as another direct click target.
+            hovered_bar = (
+                battle_ui_mode == "target"
+                and bar_rect.inflate(5, 5).collidepoint(pygame.mouse.get_pos())
+            )
+            target_selected = battle_selected_target == actor_id
+            border_color = GOLD if target_selected or hovered_bar else PANEL_INNER_BORDER
+            pygame.draw.rect(
+                surface, border_color, bar_rect,
+                2 if target_selected or hovered_bar else 1, border_radius=5
+            )
+            label_color = GOLD if combatant["alive"] else MUTED_COLOR
+            label_surface = tooltip_font.render(label, True, label_color)
+            surface.blit(label_surface, (bar_rect.x + 7, bar_rect.y + 4))
+            hp_value = f"{int(combatant['hp'])}/{int(combatant['max_hp'])}"
+            hp_surface = small_font.render(hp_value, True, TEXT_COLOR)
+            surface.blit(hp_surface, (bar_rect.right - hp_surface.get_width() - 7, bar_rect.y + 4))
+            hp_ratio = (combatant["hp"] / combatant["max_hp"]) if combatant["max_hp"] else 0.0
+            hp_track = pygame.Rect(bar_rect.x + 7, bar_rect.y + 22, bar_rect.width - 14, 7)
+            pygame.draw.rect(surface, (58, 62, 72), hp_track, border_radius=3)
+            hp_fill = hp_track.copy()
+            hp_fill.width = int(round(hp_track.width * max(0.0, min(1.0, hp_ratio))))
+            if hp_fill.width > 0:
+                pygame.draw.rect(surface, (201, 62, 72), hp_fill, border_radius=3)
+            draw_actor_status_icons(actor_id, bar_rect.x + 7, bar_rect.bottom + 2, 13, 7)
 
-        # Four compact cards are aligned above their corresponding actors.
+        # Party status icons remain attached to the two ally rows.
+        for party_index, party_actor_id in enumerate(("player", "dinara")):
+            party_row_y = party_panel.y + 6 + party_index * 53
+            draw_actor_status_icons(party_actor_id, party_panel.x + 245, party_row_y + 19, 13, 7)
+
+        # Enemy HP remains close to the corresponding enemy sprite, not in an initiative strip.
+        draw_enemy_healthbar("goblin_1", 690, 148, "ГОБЛИН 1")
+        draw_enemy_healthbar("goblin_2", 845, 148, "ГОБЛИН 2")
+
         # This keeps HP labels clear of the character sprites.
-        hearts("player", (185, 94), player_label)
-        hearts("dinara", (375, 94), "ДИНАРА")
-        hearts("goblin_1", (660, 94), "ГОБЛИН 1")
-        hearts("goblin_2", (840, 94), "ГОБЛИН 2")
 
         if battle_goblin_bark["timer"] > 0.0 and battle_goblin_bark["text"]:
             bark_slots = {"goblin_1": (690, 390), "goblin_2": (845, 390)}
@@ -4452,54 +5220,191 @@ def main():
             pygame.draw.rect(surface, PANEL_OUTER_BORDER, frame_rect, 1, border_radius=4)
             surface.blit(msg, msg_rect)
 
-        # Dynamic class-specific command and skill menu.
+        # EVT005 radial combat wheel: command, class-skill, school and item modes.
+        # EVT005_RADIAL_REFERENCE_PLACEMENT_V2
         current = battle_engine.current_actor_id
-        if current == "player" and battle_engine.result is None:
+        radial_modes = ("commands", "skills", "mage_fire", "mage_ice", "mage_arcane", "items")
+        if (current in ("player", "dinara") and battle_engine.result is None
+                and not battle_attack_timing["active"] and not battle_reaction_timing["active"]
+                and battle_ui_mode in radial_modes):
             labels = battle_menu_labels()
             rects = battle_menu_rects()
+            mouse_pos = pygame.mouse.get_pos()
+            hover_index = next((i for i, rect in enumerate(rects) if rect.collidepoint(mouse_pos)), None)
+            selected_index = hover_index if hover_index is not None else min(
+                max(0, battle_selected_command), max(0, len(labels) - 1)
+            )
+            center = _evt005_radial_menu_center(WIDTH, HEIGHT, current)
+            # The active character is the visual centre of the wheel, as in the reference.
+            # Only the individual action nodes are drawn; no detached centre button or orbit ring.
+
             for i, (label, rect) in enumerate(zip(labels, rects)):
+                selected = i == selected_index
                 cooldown_key = battle_menu_cooldown_key(label)
-                cooldown_left = (
-                    battle_engine.skill_cooldown_remaining("player", cooldown_key)
-                    if cooldown_key else 0
+                cooling = bool(
+                    cooldown_key and current == "player"
+                    and battle_engine.skill_cooldown_remaining("player", cooldown_key) > 0
                 )
-                cooling = cooldown_left > 0
-                button_fill = (25, 31, 43) if cooling else (37, 46, 62)
-                pygame.draw.rect(surface, button_fill, rect, border_radius=5)
-                selected = i == battle_selected_command
-                button_border = MUTED_COLOR if cooling else (GOLD if selected else PANEL_INNER_BORDER)
-                pygame.draw.rect(surface, button_border,
-                                 rect, 2 if selected else 1, border_radius=5)
+                radius = rect.width // 2 - 2
+                fill = (30, 36, 49) if not cooling else (22, 26, 35)
+                if selected:
+                    fill = (65, 56, 38) if not cooling else (48, 43, 34)
+                pygame.draw.circle(surface, fill, rect.center, radius)
+                border_color = GOLD if selected else (MUTED_COLOR if cooling else PANEL_INNER_BORDER)
+                pygame.draw.circle(surface, border_color, rect.center, radius, 3 if selected else 1)
+
                 icon_cell = BATTLE_MENU_ICON_CELLS.get(label)
-                custom_icon = visual_assets["menu_custom_icons"].get(label)
-                if icon_cell is not None or custom_icon is not None:
-                    if icon_cell is not None:
-                        icon_column, icon_row = icon_cell
-                        icon_source = visual_assets["skill_icons"][icon_row][icon_column]
-                        menu_icon = fit_image(icon_source, 30, 30)
-                    else:
-                        menu_icon = custom_icon
-                    surface.blit(menu_icon, (rect.x + 8, rect.centery - menu_icon.get_height() // 2))
-                    label_s = tooltip_font.render(label, True, MUTED_COLOR if cooling else TEXT_COLOR)
-                    label_y = rect.centery - (7 if cooling else 0)
-                    surface.blit(label_s, label_s.get_rect(center=(rect.centerx + 14, label_y)))
+                custom_key = label
+                if label == "Атака скалкой":
+                    custom_key = "Атака"
+                custom_icon = visual_assets["menu_custom_icons"].get(custom_key)
+                if icon_cell is not None:
+                    icon_column, icon_row = icon_cell
+                    icon_source = visual_assets["skill_icons"][icon_row][icon_column]
+                    menu_icon = fit_image(icon_source, 32, 32)
+                    surface.blit(menu_icon, menu_icon.get_rect(center=(rect.centerx, rect.centery - 2)))
+                elif custom_icon is not None:
+                    menu_icon = fit_image(custom_icon, 32, 32)
+                    surface.blit(menu_icon, menu_icon.get_rect(center=(rect.centerx, rect.centery - 2)))
+                elif label == "Назад":
+                    arrow_color = MUTED_COLOR if not selected else GOLD
+                    pygame.draw.line(surface, arrow_color,
+                                     (rect.centerx + 12, rect.centery),
+                                     (rect.centerx - 10, rect.centery), 4)
+                    pygame.draw.line(surface, arrow_color,
+                                     (rect.centerx - 10, rect.centery),
+                                     (rect.centerx - 1, rect.centery - 9), 4)
+                    pygame.draw.line(surface, arrow_color,
+                                     (rect.centerx - 10, rect.centery),
+                                     (rect.centerx - 1, rect.centery + 9), 4)
                 else:
-                    label_s = tooltip_font.render(label, True, MUTED_COLOR if cooling else TEXT_COLOR)
-                    label_y = rect.centery - (7 if cooling else 0)
-                    surface.blit(label_s, label_s.get_rect(center=(rect.centerx, label_y)))
-                if cooling:
-                    cooldown_s = small_font.render(f"КД: {cooldown_left}", True, MUTED_COLOR)
-                    surface.blit(cooldown_s, cooldown_s.get_rect(center=(rect.centerx + (14 if icon_cell is not None or custom_icon is not None else 0), rect.bottom - 9)))
-        if battle_ui_mode == "target":
-            for i, (label, rect) in enumerate(zip(battle_menu_labels(), battle_menu_rects())):
-                if i == len(battle_menu_labels()) - 1:
+                    letter = tooltip_font.render(label[:1].upper(), True, TEXT_COLOR if not cooling else MUTED_COLOR)
+                    surface.blit(letter, letter.get_rect(center=rect.center))
+
+
+            # The first menu hint is shown once for a short time. Afterwards,
+            # detailed descriptions are available only on deliberate hover.
+            menu_hint_active = battle_tutorial_hint_timers.get("commands", 0.0) > 0.0
+            show_hover_details = hover_index is not None
+            if menu_hint_active or show_hover_details:
+                info_width = 238
+                info_x = max(12, min(WIDTH - info_width - 12, center[0] - info_width // 2))
+                info_rect = pygame.Rect(info_x, HEIGHT - 126, info_width, 116)
+                pygame.draw.rect(surface, (12, 16, 29), info_rect, border_radius=7)
+                pygame.draw.rect(
+                    surface,
+                    GOLD if show_hover_details else PANEL_OUTER_BORDER,
+                    info_rect,
+                    2 if show_hover_details else 1,
+                    border_radius=7,
+                )
+                if menu_hint_active and not show_hover_details:
+                    actor_caption = "ПЕРВАЯ ПОДСКАЗКА"
+                    info_label = "БОЕВОЕ УПРАВЛЕНИЕ"
+                    description = "Выберите значок рядом с героем. Наведите курсор на команду, чтобы увидеть её описание."
+                    meta_parts = ["ЛКМ / ENTER — выбрать"]
+                else:
+                    actor_caption = "ХОД ДИНАРЫ" if current == "dinara" else "ХОД ИГРОКА"
+                    info_label = labels[selected_index] if labels else "Действия"
+                    description = battle_menu_description(info_label)
+                    meta_parts = [part for part in (
+                        battle_menu_cost_text(info_label),
+                        battle_menu_cooldown_text(info_label),
+                    ) if part]
+                actor_text = small_font.render(actor_caption, True, GOLD)
+                surface.blit(actor_text, (info_rect.x + 10, info_rect.y + 8))
+                label_lines = wrap_text(tooltip_font, info_label, info_rect.width - 18)[:2]
+                label_y = info_rect.y + 27
+                for line in label_lines:
+                    line_surface = tooltip_font.render(line, True, TEXT_COLOR)
+                    surface.blit(line_surface, (info_rect.x + 10, label_y))
+                    label_y += line_surface.get_height() + 1
+                description_lines = wrap_text(small_font, description, info_rect.width - 18)[:3]
+                for line in description_lines:
+                    line_surface = small_font.render(line, True, (190, 197, 208))
+                    surface.blit(line_surface, (info_rect.x + 10, label_y + 2))
+                    label_y += line_surface.get_height()
+                if meta_parts:
+                    meta_text = " · ".join(meta_parts)
+                    meta_lines = wrap_text(small_font, meta_text, info_rect.width - 18)[:2]
+                    meta_y = info_rect.bottom - 27
+                    for line in meta_lines:
+                        rendered = small_font.render(line, True, GOLD)
+                        surface.blit(rendered, (info_rect.x + 10, meta_y))
+                        meta_y += rendered.get_height()
+
+
+        # Target selection remains a direct battlefield action, not another command wheel.
+        if battle_ui_mode in ("target", "ally_target"):
+            labels = battle_menu_labels()
+            rects = battle_menu_rects()
+            target_mode = battle_ui_mode == "target"
+            prompt = "ВЫБЕРИТЕ ПРОТИВНИКА" if target_mode else "ВЫБЕРИТЕ СОЮЗНИКА"
+            prompt_hint = (
+                "ЛКМ: по персонажу или полосе HP"
+                if target_mode else "ЛКМ: по портрету или персонажу"
+            )
+            target_hint_active = battle_tutorial_hint_timers.get(battle_ui_mode, 0.0) > 0.0
+            prompt_rect = pygame.Rect(0, 0, 320, 44 if target_hint_active else 30)
+            prompt_rect.midbottom = (rects[0].centerx, rects[0].top - 7) if rects else (WIDTH // 2, HEIGHT - 120)
+            prompt_rect.clamp_ip(pygame.Rect(6, 180, WIDTH - 12, HEIGHT - 186))
+            pygame.draw.rect(surface, (12, 16, 29), prompt_rect, border_radius=4)
+            pygame.draw.rect(surface, PANEL_OUTER_BORDER, prompt_rect, 1, border_radius=4)
+            prompt_text = small_font.render(prompt, True, GOLD)
+            if target_hint_active:
+                hint_text = small_font.render(prompt_hint, True, TEXT_COLOR)
+                surface.blit(prompt_text, prompt_text.get_rect(center=(prompt_rect.centerx, prompt_rect.y + 13)))
+                surface.blit(hint_text, hint_text.get_rect(center=(prompt_rect.centerx, prompt_rect.y + 31)))
+            else:
+                surface.blit(prompt_text, prompt_text.get_rect(center=prompt_rect.center))
+            enemy_count = len(battle_engine.living("enemy")) if target_mode else len(battle_engine.living("ally"))
+            for i, (label, rect) in enumerate(zip(labels, rects)):
+                if i >= enemy_count and label == "Назад":
+                    back_fill = (26, 31, 43)
+                    pygame.draw.rect(surface, back_fill, rect, border_radius=5)
+                    pygame.draw.rect(surface, PANEL_INNER_BORDER, rect, 1, border_radius=5)
+                    back_text = small_font.render("Назад", True, TEXT_COLOR)
+                    surface.blit(back_text, back_text.get_rect(center=rect.center))
                     continue
-                pygame.draw.rect(surface, (18, 24, 37), rect, border_radius=4)
                 hovered = rect.collidepoint(pygame.mouse.get_pos())
-                pygame.draw.rect(surface, GOLD if hovered else PANEL_INNER_BORDER, rect,
-                                 2 if hovered else 1, border_radius=4)
+                selected = i == battle_selected_command
+                pygame.draw.rect(surface, (24, 31, 45), rect, border_radius=5)
+                pygame.draw.rect(surface, GOLD if hovered or selected else PANEL_INNER_BORDER,
+                                 rect, 2 if hovered or selected else 1, border_radius=5)
                 text_s = small_font.render(f"{i + 1}. {label}", True, TEXT_COLOR)
                 surface.blit(text_s, text_s.get_rect(center=rect.center))
+
+        if battle_attack_timing["active"] or battle_reaction_timing["active"]:
+            challenge = battle_attack_timing if battle_attack_timing["active"] else battle_reaction_timing
+            is_reaction = battle_reaction_timing["active"]
+            panel = pygame.Rect(WIDTH // 2 - 210, HEIGHT - 158, 420, 86)
+            pygame.draw.rect(surface, (12, 16, 29), panel, border_radius=7)
+            pygame.draw.rect(surface, GOLD if is_reaction else PANEL_OUTER_BORDER, panel, 2, border_radius=7)
+            heading = "БЛОК! ЛКМ / ENTER в золотой зоне" if is_reaction else "УДАР! ЛКМ / ENTER в золотой зоне"
+            heading_s = small_font.render(heading, True, TEXT_COLOR)
+            surface.blit(heading_s, heading_s.get_rect(center=(panel.centerx, panel.y + 17)))
+            bar = pygame.Rect(panel.x + 22, panel.y + 46, panel.width - 44, 14)
+            pygame.draw.rect(surface, (36, 43, 57), bar, border_radius=4)
+            if is_reaction:
+                good_start, good_end = 0.49, 0.79
+                perfect_start, perfect_end = 0.63, 0.72
+            elif challenge.get("action") in ("head_strike", "circle_attack", "fan_blades"):
+                good_start, good_end = 0.59, 0.79
+                perfect_start, perfect_end = 0.63, 0.72
+            else:
+                good_start, good_end = 0.52, 0.79
+                perfect_start, perfect_end = 0.63, 0.72
+            good_rect = pygame.Rect(bar.x + int(bar.width * good_start), bar.y, max(2, int(bar.width * (good_end - good_start))), bar.height)
+            perfect_rect = pygame.Rect(bar.x + int(bar.width * perfect_start), bar.y, max(2, int(bar.width * (perfect_end - perfect_start))), bar.height)
+            pygame.draw.rect(surface, (76, 133, 91), good_rect, border_radius=3)
+            pygame.draw.rect(surface, GOLD, perfect_rect, border_radius=2)
+            progress = min(1.0, max(0.0, challenge["elapsed"] / max(0.01, challenge["duration"])))
+            marker_x = bar.x + int(bar.width * progress)
+            pygame.draw.line(surface, (245, 245, 245), (marker_x, bar.y - 5), (marker_x, bar.bottom + 5), 3)
+            hint = "Идеальный блок откроет контратаку" if is_reaction else "Идеальный тайминг усиливает атаку"
+            hint_s = tooltip_font.render(hint, True, GOLD)
+            surface.blit(hint_s, hint_s.get_rect(center=(panel.centerx, panel.bottom - 8)))
+
     def begin_defeat_choices():
         nonlocal stage
         stage = "defeat_choices"
@@ -4530,10 +5435,189 @@ def main():
             "frame_ticks": frame_ticks,
             "spell": effect_key,
         })
+
+    def begin_battle_attack_timing(actor_id, target_id, action_key, target_index, ui_mode="target"):
+        nonlocal battle_ui_mode
+        battle_attack_timing.update({
+            "active": True, "resolving": False, "actor": actor_id,
+            "target_id": target_id, "target_index": int(target_index),
+            "action": action_key, "ui_mode": ui_mode, "elapsed": 0.0, "duration": 1.30,
+        })
+        battle_ui_mode = "attack_timing"
+
+    def resolve_battle_attack_timing():
+        nonlocal battle_message, battle_message_timer, battle_ui_mode
+        data = dict(battle_attack_timing)
+        if not data.get("active") or battle_engine is None:
+            return
+        ratio = min(1.0, max(0.0, data["elapsed"] / max(0.01, data["duration"])))
+        action_key = data.get("action")
+        if action_key in ("head_strike", "circle_attack", "fan_blades"):
+            good_window = (0.59, 0.79)
+            perfect_window = (0.63, 0.72)
+        else:
+            good_window = (0.52, 0.79)
+            perfect_window = (0.63, 0.72)
+        if perfect_window[0] <= ratio <= perfect_window[1]:
+            quality, multiplier, prefix = "perfect", 1.25, "Идеальное попадание!"
+        elif good_window[0] <= ratio <= good_window[1]:
+            quality, multiplier, prefix = "good", 1.0, "Точный удар."
+        else:
+            quality, multiplier, prefix = "weak", 0.72, "Слабый удар: не попали в тайминг."
+
+        battle_attack_timing["active"] = False
+        battle_attack_timing["resolving"] = True
+        battle_ui_mode = data.get("ui_mode", "target")
+        battle_engine._evt005_next_attack_multiplier = multiplier
+        battle_engine._evt005_next_attack_multiplier_hits = (
+            max(1, len(battle_engine.living("enemy")))
+            if action_key in ("circle_attack", "fan_blades") else 1
+        )
+        if data.get("actor") == "dinara":
+            handle_dinara_battle_command(data["target_index"])
+        else:
+            handle_battle_command(data["target_index"])
+        battle_engine._evt005_next_attack_multiplier = 1.0
+        battle_engine._evt005_next_attack_multiplier_hits = 0
+        battle_attack_timing["resolving"] = False
+        battle_attack_timing["active"] = False
+        if battle_message:
+            battle_message = prefix + " " + battle_message
+        else:
+            battle_message = prefix
+        battle_message_timer = 1.55
+
+    def resolve_battle_reaction(quality):
+        nonlocal battle_message, battle_message_timer, battle_turn_owner, battle_ai_elapsed
+        if not battle_reaction_timing.get("active") or battle_engine is None:
+            return
+        battle_reaction_timing["active"] = False
+        event = battle_engine.resolve_reaction(quality)
+        if event is None:
+            return
+        battle_ai_elapsed = 0.0
+        battle_turn_owner = battle_engine.current_actor_id
+        actor_id = event.get("attacker")
+        ai_visual = battle_ai_effect_for_event(actor_id, event)
+        if ai_visual is not None:
+            set_battle_effect(ai_visual[0], ai_visual[1])
+        if event.get("counterattack_damage", 0) > 0:
+            defender_id = event.get("target")
+            counter_effect = "dinara_attack" if defender_id == "dinara" else {
+                "warrior": "warrior_strike", "rogue": "venom",
+                "paladin": "hammer_strike", "mage": "staff_strike",
+            }.get(battle_engine.player_class)
+            if counter_effect in BATTLE_EFFECT_SPECS:
+                set_battle_effect(counter_effect, [event.get("counterattack_target")])
+        if event.get("reaction") == "perfect":
+            battle_message = (
+                f"Идеальный блок! Контратака: {event.get('counterattack_damage', 0)} урона."
+                if event.get("counterattack_damage", 0)
+                else "Идеальный блок!"
+            )
+        elif event.get("reaction") == "blocked":
+            battle_message = f"Успешный блок. Получено {event.get('damage', 0)} урона."
+        else:
+            battle_message = f"Не удалось заблокировать. Получено {event.get('damage', 0)} урона."
+        battle_message_timer = 1.8
+        battle_goblin_bark.update({
+            "actor_id": actor_id,
+            "text": random.choice(GOBLIN_ATTACK_LINES),
+            "timer": 1.2,
+        })
+        if battle_engine.result:
+            finish_battle(battle_engine.result)
+
+    def handle_dinara_battle_command(command_index):
+        nonlocal battle_ui_mode, battle_selected_command, battle_message, battle_message_timer
+        nonlocal battle_selected_target, battle_selected_target_timer, battle_pending_action
+        if battle_engine is None or battle_engine.current_actor_id != "dinara":
+            return
+
+        def finish_dinara_action(success, success_text, fail_text="Действие сейчас недоступно."):
+            nonlocal battle_ui_mode, battle_selected_command, battle_message, battle_message_timer
+            nonlocal battle_pending_action
+            if success:
+                battle_ui_mode = "commands"
+                battle_selected_command = 0
+                battle_pending_action = None
+                battle_message = success_text
+                battle_message_timer = 1.4
+            else:
+                battle_message = fail_text
+                battle_message_timer = 1.2
+
+        if battle_ui_mode == "commands":
+            if command_index == 0:
+                battle_pending_action = "dinara_attack"
+                battle_ui_mode = "target"
+                battle_selected_command = 0
+            elif command_index == 1:
+                battle_ui_mode = "items"
+                battle_selected_command = 0
+            elif command_index == 2:
+                success = battle_engine.player_defend()
+                if success:
+                    set_battle_effect("dinara_defend", ["dinara"])
+                finish_dinara_action(success, "Динара прикрывается.", "Не удалось занять защитную позицию.")
+            return
+
+        if battle_ui_mode == "target":
+            enemy_ids = battle_engine.living("enemy")
+            if command_index < len(enemy_ids):
+                target_id = enemy_ids[command_index]
+                if not battle_attack_timing.get("resolving"):
+                    begin_battle_attack_timing("dinara", target_id, "dinara_attack", command_index)
+                    return
+                success = battle_engine.dinara_attack(target_id)
+                if success:
+                    battle_selected_target = target_id
+                    battle_selected_target_timer = 1.2
+                    set_battle_effect("dinara_attack", [target_id])
+                    target_name = battle_engine.actors[target_id]["name"]
+                    event = battle_engine.last_action_event or {}
+                    if event.get("dodged"):
+                        message = f"{target_name} уклоняется от удара Динары!"
+                    elif not battle_engine.actors[target_id]["alive"]:
+                        message = f"Динара оглушительно бьёт скалкой. {target_name} повержен!"
+                    else:
+                        message = f"Динара бьёт скалкой: {event.get('damage', 0)} урона."
+                    finish_dinara_action(True, message)
+                else:
+                    finish_dinara_action(False, "", "Цель больше недоступна.")
+            else:
+                battle_ui_mode = "commands"
+                battle_selected_command = 0
+                battle_pending_action = None
+
+        elif battle_ui_mode == "items":
+            if command_index == 0:
+                target_id = "player"
+            elif command_index == 1:
+                target_id = "dinara"
+            else:
+                battle_ui_mode = "commands"
+                battle_selected_command = 0
+                return
+            if battle_engine.use_potion(target_id):
+                event = battle_engine.last_action_event or {}
+                set_battle_effect("dinara_heal", [target_id])
+                finish_dinara_action(True, f"Динара использует зелье: +{event.get('amount', 0)} HP.")
+            else:
+                finish_dinara_action(False, "", "Зелье уже использовано или цель не нуждается в лечении.")
+
+        if battle_engine.result:
+            finish_battle(battle_engine.result)
+
     def handle_battle_command(command_index):
         nonlocal battle_ui_mode, battle_selected_command, battle_message, battle_message_timer
         nonlocal battle_selected_target, battle_selected_target_timer, battle_pending_action
-        if battle_engine is None or battle_engine.current_actor_id != "player":
+        if battle_engine is None:
+            return
+        if battle_engine.current_actor_id == "dinara":
+            handle_dinara_battle_command(command_index)
+            return
+        if battle_engine.current_actor_id != "player":
             return
         player_class = battle_engine.player_class
         current_labels = battle_menu_labels()
@@ -4596,6 +5680,9 @@ def main():
                     battle_ui_mode = "target"
                     battle_selected_command = 0
                 elif command_index == 1:
+                    if not battle_attack_timing.get("resolving"):
+                        begin_battle_attack_timing("player", None, "circle_attack", command_index, ui_mode="skills")
+                        return
                     success = battle_engine.player_circle_attack()
                     event = battle_engine.last_action_event or {}
                     if success:
@@ -4620,6 +5707,9 @@ def main():
                     battle_ui_mode = "target"
                     battle_selected_command = 0
                 elif command_index == 1:
+                    if not battle_attack_timing.get("resolving"):
+                        begin_battle_attack_timing("player", None, "fan_blades", command_index, ui_mode="skills")
+                        return
                     success = battle_engine.player_fan_blades()
                     event = battle_engine.last_action_event or {}
                     if success:
@@ -4707,6 +5797,9 @@ def main():
                 battle_selected_target = target_id
                 battle_selected_target_timer = 1.4
                 action = battle_pending_action or "basic"
+                if action in ("basic", "venom", "head_strike") and not battle_attack_timing.get("resolving"):
+                    begin_battle_attack_timing("player", target_id, action, command_index)
+                    return
                 if action == "head_strike":
                     success = battle_engine.player_head_strike(target_id)
                 elif action == "venom":
@@ -6240,6 +7333,8 @@ def main():
         battle_selected_target = None
         battle_selected_target_timer = 0.0
         battle_pending_action = None
+        battle_attack_timing.update({"active": False, "resolving": False, "actor": None, "target_id": None, "target_index": 0, "action": None, "ui_mode": "target", "elapsed": 0.0, "duration": 1.30})
+        battle_reaction_timing.update({"active": False, "actor": None, "elapsed": 0.0, "duration": 1.15})
         battle_spell_flash.update({
             "type": None, "row": 0, "effect_key": None, "targets": [],
             "timer": 0.0, "duration": 0.0, "spell": "", "frame_ticks": BATTLE_VFX_FALLBACK_FRAME_TICKS,
@@ -6407,6 +7502,10 @@ def main():
             story_elapsed += dt
 
         elif stage == "battle":
+            for hint_mode in tuple(battle_tutorial_hint_timers):
+                remaining_hint_time = battle_tutorial_hint_timers[hint_mode]
+                if remaining_hint_time > 0.0:
+                    battle_tutorial_hint_timers[hint_mode] = max(0.0, remaining_hint_time - dt)
             if battle_goblin_bark["timer"] > 0.0:
                 battle_goblin_bark["timer"] = max(0.0, battle_goblin_bark["timer"] - dt)
                 if battle_goblin_bark["timer"] <= 0.0:
@@ -6421,7 +7520,16 @@ def main():
                 battle_spell_flash["timer"] = max(0.0, battle_spell_flash["timer"] - dt)
             update_battle_status_vfx_clock(battle_engine, battle_status_vfx_elapsed, dt)
             current = battle_engine.current_actor_id if battle_engine else None
-            if current in ("dinara", "goblin_1", "goblin_2"):
+            if battle_attack_timing["active"]:
+                battle_attack_timing["elapsed"] += dt
+                if battle_attack_timing["elapsed"] >= battle_attack_timing["duration"]:
+                    resolve_battle_attack_timing()
+            elif battle_reaction_timing["active"]:
+                battle_reaction_timing["elapsed"] += dt
+                if battle_reaction_timing["elapsed"] >= battle_reaction_timing["duration"]:
+                    resolve_battle_reaction("miss")
+            current = battle_engine.current_actor_id if battle_engine else None
+            if current in ("goblin_1", "goblin_2") and not battle_reaction_timing["active"]:
                 battle_ai_elapsed += dt
                 if battle_ai_elapsed >= 0.55:
                     battle_ai_elapsed = 0.0
@@ -6429,9 +7537,18 @@ def main():
                     # Clear the previous actor's event first; a no-op AI turn
                     # must not replay an old attack animation.
                     battle_engine.last_action_event = None
-                    battle_engine.resolve_current_ai()
-                    battle_turn_owner = battle_engine.current_actor_id
-                    action_event = battle_engine.last_action_event or {}
+                    try:
+                        battle_engine.resolve_current_ai()
+                    except _EVT005ReactionPending:
+                        battle_reaction_timing.update({
+                            "active": True, "actor": actor_before,
+                            "elapsed": 0.0, "duration": 1.15,
+                        })
+                        battle_turn_owner = actor_before
+                        action_event = {}
+                    else:
+                        battle_turn_owner = battle_engine.current_actor_id
+                        action_event = battle_engine.last_action_event or {}
                     ai_visual = battle_ai_effect_for_event(actor_before, action_event)
                     if ai_visual is not None:
                         set_battle_effect(ai_visual[0], ai_visual[1])
@@ -6576,7 +7693,21 @@ def main():
                     continue
 
                 if stage == "battle":
-                    if battle_engine and battle_engine.current_actor_id == "player":
+                    if battle_attack_timing["active"]:
+                        if event.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
+                            resolve_battle_attack_timing()
+                        elif event.key == pygame.K_BACKSPACE:
+                            battle_attack_timing["active"] = False
+                            battle_attack_timing["resolving"] = False
+                            battle_ui_mode = battle_attack_timing.get("ui_mode", "target")
+                        continue
+                    if battle_reaction_timing["active"]:
+                        if event.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
+                            ratio = battle_reaction_timing["elapsed"] / max(0.01, battle_reaction_timing["duration"])
+                            quality = "perfect" if 0.63 <= ratio <= 0.72 else ("blocked" if 0.49 <= ratio <= 0.79 else "miss")
+                            resolve_battle_reaction(quality)
+                        continue
+                    if battle_engine and battle_engine.current_actor_id in ("player", "dinara"):
                         if event.key in (pygame.K_1, pygame.K_2, pygame.K_3, pygame.K_4):
                             handle_battle_command(event.key - pygame.K_1)
                         elif event.key == pygame.K_BACKSPACE:
@@ -6819,8 +7950,20 @@ def main():
                     continue
 
                 if stage == "battle":
-                    if battle_engine and battle_engine.current_actor_id == "player":
+                    timing_panel = pygame.Rect(WIDTH // 2 - 210, HEIGHT - 158, 420, 86)
+                    if battle_attack_timing["active"]:
+                        if event.button == 1:  # Подтверждение ЛКМ в любой точке окна боя
+                            resolve_battle_attack_timing()
+                        continue
+                    if battle_reaction_timing["active"]:
+                        if event.button == 1:  # Подтверждение ЛКМ в любой точке окна боя
+                            ratio = battle_reaction_timing["elapsed"] / max(0.01, battle_reaction_timing["duration"])
+                            quality = "perfect" if 0.63 <= ratio <= 0.72 else ("blocked" if 0.49 <= ratio <= 0.79 else "miss")
+                            resolve_battle_reaction(quality)
+                        continue
+                    if battle_engine and battle_engine.current_actor_id in ("player", "dinara"):
                         clicked_index = None
+                        # EVT005_DIRECT_TARGET_SELECTION_V1
                         if battle_ui_mode == "target":
                             enemy_slots = ((690, 390), (845, 390))
                             living_enemy_ids = battle_engine.living("enemy")
@@ -6828,12 +7971,37 @@ def main():
                             for enemy_index, enemy_id in enumerate(("goblin_1", "goblin_2")):
                                 if enemy_id not in living_enemy_ids:
                                     continue
-                                sprite_rect = goblin_base_image.get_rect(midbottom=enemy_slots[enemy_index])
-                                hit_rect = sprite_rect.inflate(10, 10)
-                                enemy_hitboxes.append((enemy_id, (hit_rect.left, hit_rect.top, hit_rect.right, hit_rect.bottom)))
-                            clicked_target_id = _evt005_hit_test_enemy(event.pos, enemy_hitboxes)
+                                # The same target can be selected from its sprite OR its HP panel.
+                                sprite_rect = goblin_base_image.get_rect(midbottom=enemy_slots[enemy_index]).inflate(12, 12)
+                                bar_center_x = 660 if enemy_index == 0 else 840
+                                hp_bar_rect = pygame.Rect(bar_center_x - 78, 148, 156, 39).inflate(5, 5)
+                                enemy_hitboxes.extend(((enemy_id, sprite_rect), (enemy_id, hp_bar_rect)))
+                            clicked_target_id = _evt005_hit_test_actor(event.pos, enemy_hitboxes)
                             if clicked_target_id is not None:
                                 clicked_index = living_enemy_ids.index(clicked_target_id)
+                        elif battle_ui_mode == "ally_target":
+                            living_ally_ids = battle_engine.living("ally")
+                            ally_hitboxes = []
+                            # Party HUD rows are direct, generous click targets.
+                            party_rows = {
+                                "player": pygame.Rect(14, 17, 356, 52),
+                                "dinara": pygame.Rect(14, 70, 356, 53),
+                            }
+                            for ally_id in living_ally_ids:
+                                row_rect = party_rows.get(ally_id)
+                                if row_rect is not None:
+                                    ally_hitboxes.append((ally_id, row_rect))
+                            # Character sprites themselves are also clickable.
+                            player_image_for_hitbox = kitchen_class_images[selected_class]
+                            if "player" in living_ally_ids and player_image_for_hitbox is not None:
+                                player_rect = player_image_for_hitbox.get_rect(midbottom=(190, 390)).inflate(16, 14)
+                                ally_hitboxes.append(("player", player_rect))
+                            if "dinara" in living_ally_ids and kitchen_dinara_image is not None:
+                                dinara_rect = kitchen_dinara_image.get_rect(midbottom=(375, 390)).inflate(16, 14)
+                                ally_hitboxes.append(("dinara", dinara_rect))
+                            clicked_ally_id = _evt005_hit_test_actor(event.pos, ally_hitboxes)
+                            if clicked_ally_id is not None:
+                                clicked_index = living_ally_ids.index(clicked_ally_id)
                         if clicked_index is None:
                             for menu_i, rect in enumerate(battle_menu_rects()):
                                 if rect.collidepoint(event.pos):
@@ -7744,6 +8912,36 @@ def main():
                 player_actor = battle_engine.actors["player"]
                 dinara_actor = battle_engine.actors["dinara"]
                 player_battle_image = kitchen_class_images[selected_class]
+                # EVT005_ACTIVE_ACTOR_HIGHLIGHT_AND_ONE_TIME_HINTS_V1
+                active_party_id = battle_engine.current_actor_id
+                active_party_foot = _evt005_active_actor_anchor(active_party_id)
+                active_party_image = (
+                    player_battle_image if active_party_id == "player" else
+                    kitchen_dinara_image if active_party_id == "dinara" else None
+                )
+                active_party_rect = None
+                active_party_is_hidden = (
+                    active_party_id == "player" and player_actor.get("hidden_turns", 0) > 0
+                )
+                if active_party_foot is not None and active_party_image is not None:
+                    active_party_rect = active_party_image.get_rect(midbottom=active_party_foot)
+                    if not active_party_is_hidden:
+                        aura_width = max(116, active_party_rect.width + 44)
+                        aura = pygame.Surface((aura_width, 38), pygame.SRCALPHA)
+                        pulse = 0.5 + 0.5 * math.sin(pygame.time.get_ticks() / 180.0)
+                        aura_alpha = int(55 + pulse * 45)
+                        pygame.draw.ellipse(
+                            aura, (255, 198, 92, aura_alpha),
+                            aura.get_rect().inflate(-4, -8),
+                        )
+                        pygame.draw.ellipse(
+                            aura, (255, 225, 160, min(220, aura_alpha + 75)),
+                            aura.get_rect().inflate(-18, 0), 2,
+                        )
+                        frame.blit(
+                            aura,
+                            (active_party_rect.centerx - aura_width // 2, active_party_foot[1] - 34),
+                        )
                 if player_actor.get("hidden_turns", 0) > 0 and player_battle_image is not None:
                     faded_player = player_battle_image.copy()
                     faded_player.set_alpha(105)
@@ -7752,6 +8950,21 @@ def main():
                 else:
                     draw_ground_character(frame, player_battle_image, 190, 390)
                 draw_ground_character(frame, kitchen_dinara_image, 375, 390)
+                if active_party_rect is not None and not active_party_is_hidden:
+                    marker_top = max(154, active_party_rect.top - 18)
+                    marker_points_outer = (
+                        (active_party_rect.centerx, marker_top + 17),
+                        (active_party_rect.centerx - 12, marker_top),
+                        (active_party_rect.centerx + 12, marker_top),
+                    )
+                    pygame.draw.polygon(frame, (12, 16, 29), marker_points_outer)
+                    marker_points_inner = (
+                        (active_party_rect.centerx, marker_top + 13),
+                        (active_party_rect.centerx - 7, marker_top + 3),
+                        (active_party_rect.centerx + 7, marker_top + 3),
+                    )
+                    pygame.draw.polygon(frame, GOLD, marker_points_inner)
+
                 enemy_slots = ((690, 390), (845, 390))
                 # Build hitboxes from the actual on-screen goblin sprites.
                 # Hover preview works whenever the player can act, not only over target-list rows.
