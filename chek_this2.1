@@ -3204,6 +3204,20 @@ def _evt005_active_actor_anchor(actor_id):
     return {"player": (190, 390), "dinara": (375, 390)}.get(actor_id)
 
 
+def _evt005_hp_feedback_kind(previous_hp, current_hp):
+    """Classify an observed HP change for HUD feedback only."""
+    try:
+        previous_value = int(previous_hp)
+        current_value = int(current_hp)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if current_value < previous_value:
+        return "damage"
+    if current_value > previous_value:
+        return "heal"
+    return None
+
+
 def _evt005_battle_self_test():
     """Быстрый тест логики движка без запуска Pygame и загрузки ресурсов."""
     engine = EVT005BattleEngine("Тестовый воин")
@@ -3464,6 +3478,12 @@ def _evt005_battle_self_test():
     assert _evt005_hit_test_actor((180, 95), [("player", ally_player_row), ("dinara", ally_dinara_row)]) == "dinara"
     assert _evt005_hit_test_actor((500, 500), [("player", ally_player_row), ("dinara", ally_dinara_row)]) is None
 
+    # HP HUD feedback classifies observed changes only; it does not alter actor HP.
+    assert _evt005_hp_feedback_kind(55, 44) == "damage"
+    assert _evt005_hp_feedback_kind(44, 55) == "heal"
+    assert _evt005_hp_feedback_kind(55, 55) is None
+    assert _evt005_hp_feedback_kind(None, 55) is None
+
     # Active party-member indicators are anchored only to controllable heroes.
     assert _evt005_active_actor_anchor("player") == (190, 390)
     assert _evt005_active_actor_anchor("dinara") == (375, 390)
@@ -3707,6 +3727,11 @@ def main():
     battle_ai_elapsed = 0.0
     battle_message = ""
     battle_message_timer = 0.0
+    # V2.5: presentation-only state for a brief turn handoff cue.
+    battle_hud_transition = {"actor_id": None, "timer": 0.0}
+    # V2.6: frame-to-frame HP snapshots and short-lived bar feedback.
+    battle_hud_hp_snapshots = {}
+    battle_hud_hp_feedback = {}
     battle_goblin_bark = {"actor_id": None, "text": "", "timer": 0.0}
     battle_ui_mode = "commands"
     battle_selected_command = 0
@@ -4188,6 +4213,9 @@ def main():
         battle_ai_elapsed = 0.0
         battle_message = "Бой начался!"
         battle_message_timer = 2.0
+        battle_hud_transition.update({"actor_id": None, "timer": 0.0})
+        battle_hud_hp_snapshots.clear()
+        battle_hud_hp_feedback.clear()
         battle_goblin_bark.update({"actor_id": None, "text": "", "timer": 0.0})
         battle_ui_mode = "commands"
         battle_story_goblins_visible = True
@@ -4871,14 +4899,13 @@ def main():
                 WIDTH, HEIGHT, len(labels), mode,
                 battle_engine.current_actor_id if battle_engine else "player",
             )
-        if mode == "target":
-            count = len(labels) - 1
-            row_rects = [pygame.Rect(650, 330 + i * 65, 260, 58) for i in range(count)]
-            return row_rects + [pygame.Rect(12, HEIGHT - 70, 205, 55)]
-        if mode == "ally_target":
-            count = len(labels) - 1
-            row_rects = [pygame.Rect(24, 330 + i * 65, 260, 58) for i in range(count)]
-            return row_rects + [pygame.Rect(12, HEIGHT - 70, 205, 55)]
+        if mode in ("target", "ally_target"):
+            # Target rows are selected directly on actors/HP panels; keep invisible
+            # index slots so arrow keys and ENTER retain the original behavior.
+            count = max(0, len(labels) - 1)
+            hidden_targets = [pygame.Rect(-1000, -1000, 1, 1) for _ in range(count)]
+            back_rect = pygame.Rect(WIDTH - 108, HEIGHT - 52, 90, 34)
+            return hidden_targets + [back_rect]
         return [pygame.Rect(12 + i * 207, HEIGHT - 70, 200, 55) for i in range(len(labels))]
 
     def battle_menu_description(label):
@@ -4983,6 +5010,112 @@ def main():
         left = battle_engine.skill_cooldown_remaining("player", cooldown_key)
         return f"КД: {left}" if left > 0 else ""
 
+    def battle_menu_unavailable_reason(label):
+        # Return a clear reason when a battle-menu action or target cannot be used.
+        if battle_engine is None or label == "Назад":
+            return None
+
+        mode = battle_ui_mode
+        current_actor = battle_engine.current_actor_id
+
+        if label in ("Предметы", "Лечить героя", "Лечить Динару"):
+            if int(getattr(battle_engine, "potion_count", 0)) <= 0:
+                return "Зелий больше не осталось."
+            if getattr(battle_engine, "item_used_this_round", False):
+                return "Зелье уже использовано в этом раунде."
+
+        if mode == "items" and label in ("Лечить героя", "Лечить Динару"):
+            target_id = "player" if label == "Лечить героя" else "dinara"
+            target = battle_engine.actors.get(target_id, {})
+            if not target.get("alive", False):
+                return "Этот союзник выбыл из боя."
+            if int(target.get("hp", 0)) >= int(target.get("max_hp", 1)):
+                return "У выбранного союзника полное здоровье."
+
+        if mode == "ally_target":
+            target_id = next((
+                actor_id for actor_id in battle_engine.living("ally")
+                if battle_engine.actors[actor_id].get("name") == label
+            ), None)
+            if target_id is not None:
+                target = battle_engine.actors[target_id]
+                if int(target.get("hp", 0)) >= int(target.get("max_hp", 1)):
+                    return "У выбранного союзника полное здоровье."
+
+        if label in ("Святая молитва — цель", "Святая молитва — группа"):
+            injured_allies = [
+                actor_id for actor_id in battle_engine.living("ally")
+                if int(battle_engine.actors[actor_id].get("hp", 0))
+                < int(battle_engine.actors[actor_id].get("max_hp", 1))
+            ]
+            if not injured_allies:
+                return "Никому из союзников сейчас не требуется лечение."
+
+        if label == "Берсерк" and current_actor == "player":
+            player = battle_engine.actors.get("player", {})
+            hp = int(player.get("hp", 0))
+            max_hp = max(1, int(player.get("max_hp", 1)))
+            if hp / max_hp > 0.25:
+                return "Берсерк доступен только при здоровье не выше 25%."
+
+        if current_actor == "player":
+            cooldown_key = battle_menu_cooldown_key(label)
+            if cooldown_key:
+                cooldown_left = battle_engine.skill_cooldown_remaining("player", cooldown_key)
+                if cooldown_left > 0:
+                    cooldown_word = "ход" if cooldown_left == 1 else ("хода" if 2 <= cooldown_left <= 4 else "ходов")
+                    return f"Способность на перезарядке: {cooldown_left} {cooldown_word}."
+
+        # The Rogue's basic "Атака" is implemented as Venom Blade and has a hard cost.
+        # Unlike the Warrior's exhausted basic strike, it has no low-Stamina fallback.
+        if label == "Атака" and current_actor == "player" and battle_engine.player_class == "rogue":
+            required = 12
+            available = int(battle_engine.actors.get("player", {}).get("stamina", 0))
+            if available < required:
+                return f"Недостаточно ST: требуется {required}, доступно {available}."
+
+        # The Warrior's basic attack deliberately remains available at low Stamina.
+        # Its engine fallback deals 1 damage without consuming the remaining resource.
+        cost_specs = {
+            "Круговая атака": ("circle_attack_stamina", "ST", None),
+            "Блок мечом": ("sword_block_stamina", "ST", None),
+            "Берсерк": ("berserk_stamina", "ST", None),
+            "Ядовитый клинок": (None, "ST", 12),
+            "Веер клинков": (None, "ST", 30),
+            "Прыжок в тень": (None, "ST", 22),
+            "Удар по голове": (None, "ST", 24),
+            "Щит веры": ("paladin_faith_shield_mp", "MP", None),
+            "Святая молитва — цель": ("paladin_holy_prayer_single_mp", "MP", None),
+            "Святая молитва — группа": ("paladin_holy_prayer_group_mp", "MP", None),
+            "Гнев света": ("paladin_wrath_mp", "MP", None),
+            "Огненный шар": ("mage_fireball_mp", "MP", None),
+            "Пылающая волна": ("mage_flame_wave_mp", "MP", None),
+            "Клеймо пламени": ("mage_burning_mark_mp", "MP", None),
+            "Метеоритный дождь": ("mage_meteor_rain_mp", "MP", None),
+            "Ледяная стрела": ("mage_ice_shard_mp", "MP", None),
+            "Ледяной шторм": ("mage_frost_storm_mp", "MP", None),
+            "Ледяные оковы": ("mage_ice_chains_mp", "MP", None),
+            "Ледяная броня": ("mage_ice_armor_mp", "MP", None),
+            "Арканический разряд": ("mage_arcane_bolt_mp", "MP", None),
+            "Цепная молния": ("mage_chain_lightning_mp", "MP", None),
+            "Похищение маны": ("mage_mana_siphon_mp", "MP", None),
+            "Временной разлом": ("mage_time_rift_mp", "MP", None),
+        }
+        cost_spec = cost_specs.get(label)
+        if cost_spec is not None and current_actor == "player":
+            key, unit, fixed = cost_spec
+            required = int(battle_engine.balance.get(key, 0)) if key else int(fixed or 0)
+            player = battle_engine.actors.get("player", {})
+            available = int(player.get("stamina", 0) if unit == "ST" else player.get("mp", 0))
+            if required > available:
+                return f"Недостаточно {unit}: требуется {required}, доступно {available}."
+
+        return None
+
+    # EVT005_HUD_REFERENCE_POLISH_V2_2
+    # EVT005_HUD_REFERENCE_POLISH_V2_4
+    # EVT005_HUD_REFERENCE_POLISH_V2_5
+    # EVT005_HUD_REFERENCE_POLISH_V2_6
     def draw_battle_hud(surface):
         # EVT005_HUD_FINISHING_V2
         if battle_engine is None:
@@ -5033,6 +5166,31 @@ def main():
                     pygame.draw.line(surface, tuple(min(255, c + 38) for c in fill_color),
                                      (filled.x + 2, filled.y + 1), (max(filled.x + 2, filled.right - 2), filled.y + 1), 1)
 
+        def draw_hud_hp_feedback(actor_id, track):
+            feedback = battle_hud_hp_feedback.get(actor_id)
+            if not feedback or track.width <= 0 or track.height <= 0:
+                return
+            duration = max(0.01, float(feedback.get("duration", 0.72)))
+            fade = max(0.0, min(1.0, float(feedback.get("timer", 0.0)) / duration))
+            before_ratio = max(0.0, min(1.0, float(feedback.get("before_ratio", 0.0))))
+            after_ratio = max(0.0, min(1.0, float(feedback.get("after_ratio", 0.0))))
+            left_ratio = min(before_ratio, after_ratio)
+            right_ratio = max(before_ratio, after_ratio)
+            left_x = track.x + int(round(track.width * left_ratio))
+            right_x = track.x + int(round(track.width * right_ratio))
+            segment_width = right_x - left_x
+            color = (104, 205, 137) if feedback.get("kind") == "heal" else (229, 132, 91)
+            if segment_width > 0:
+                trail = pygame.Surface((segment_width, track.height), pygame.SRCALPHA)
+                pygame.draw.rect(trail, (*color, int(150 * fade)), trail.get_rect(), border_radius=3)
+                surface.blit(trail, (left_x, track.y))
+            outline = pygame.Surface((track.width + 4, track.height + 4), pygame.SRCALPHA)
+            pygame.draw.rect(
+                outline, (*color, int(175 * fade)), outline.get_rect(),
+                1, border_radius=4,
+            )
+            surface.blit(outline, (track.x - 2, track.y - 2))
+
         draw_hud_panel(party_panel)
         pygame.draw.line(surface, (70, 79, 93), (party_panel.x + 8, party_panel.y + 39),
                          (party_panel.right - 8, party_panel.y + 39), 1)
@@ -5061,8 +5219,9 @@ def main():
             hp_value = max(0, int(combatant.get("hp", 0)))
             hp_ratio = hp_value / hp_max
             hp_track = pygame.Rect(party_panel.x + 48, row_y + 15, 119, 7)
-            hp_color = (192, 61, 69) if hp_ratio > 0.25 else (225, 75, 61)
+            hp_color = (82, 166, 111) if hp_ratio > 0.50 else ((211, 160, 72) if hp_ratio > 0.25 else (201, 66, 73))
             draw_hud_bar(hp_track, hp_ratio, hp_color)
+            draw_hud_hp_feedback(actor_id, hp_track)
             hp_text = small_font.render(f"{hp_value}/{hp_max}", True, TEXT_COLOR)
             draw_hud_text(small_font, f"{hp_value}/{hp_max}", (party_panel.x + 174, row_y + 11), TEXT_COLOR)
 
@@ -5080,13 +5239,40 @@ def main():
                               (party_panel.x + 174, row_y + 20), resource_color)
 
         # Ally target preview follows the compact row geometry and remains clickable.
+        # EVT005_HUD_REFERENCE_POLISH_V2_3
+        # Ally focus follows both the HUD row and the character sprite; keyboard focus remains visible too.
         if battle_ui_mode == "ally_target":
             hover_pos = pygame.mouse.get_pos()
+            ally_ids = battle_engine.living("ally")
+            ally_hover_hitboxes = []
+            party_hitboxes = {
+                "player": pygame.Rect(12, 16, 330, 30),
+                "dinara": pygame.Rect(12, 51, 330, 30),
+            }
+            for ally_id in ally_ids:
+                row_hitbox = party_hitboxes.get(ally_id)
+                if row_hitbox is not None:
+                    ally_hover_hitboxes.append((ally_id, row_hitbox))
+            player_image_for_hover = kitchen_class_images[selected_class] if selected_class is not None else None
+            if "player" in ally_ids and player_image_for_hover is not None:
+                ally_hover_hitboxes.append((
+                    "player", player_image_for_hover.get_rect(midbottom=(190, 390)).inflate(16, 14)
+                ))
+            if "dinara" in ally_ids and kitchen_dinara_image is not None:
+                ally_hover_hitboxes.append((
+                    "dinara", kitchen_dinara_image.get_rect(midbottom=(375, 390)).inflate(16, 14)
+                ))
+            hovered_ally_id = _evt005_hit_test_actor(hover_pos, ally_hover_hitboxes)
+            keyboard_ally_id = (
+                ally_ids[battle_selected_command]
+                if 0 <= battle_selected_command < len(ally_ids) else None
+            )
+            focused_ally_id = hovered_ally_id or keyboard_ally_id
             for ally_id, row_y in (("player", party_panel.y + 4), ("dinara", party_panel.y + 39)):
                 if not battle_engine.alive(ally_id):
                     continue
                 row_rect = pygame.Rect(party_panel.x + 5, row_y, party_panel.width - 10, 30)
-                if row_rect.collidepoint(hover_pos):
+                if row_rect.collidepoint(hover_pos) or focused_ally_id == ally_id:
                     pygame.draw.rect(surface, GOLD, row_rect, 1, border_radius=4)
 
         # Shared potion is a small utility chip, not a separate dashboard panel.
@@ -5111,6 +5297,18 @@ def main():
         current_actor = battle_engine.current_actor_id
         enemy_phase = current_actor in ("goblin_1", "goblin_2")
         turn_accent = (190, 83, 78) if enemy_phase else GOLD
+        # V2.5: short pulse makes the active-actor handoff visible without a new overlay.
+        turn_pulse = min(1.0, max(0.0, battle_hud_transition["timer"] / 0.78))
+        if turn_pulse > 0.0:
+            pulse_layer = pygame.Surface(
+                (turn_rect.width + 12, turn_rect.height + 12), pygame.SRCALPHA
+            )
+            pulse_alpha = int(92 * turn_pulse)
+            pygame.draw.rect(
+                pulse_layer, (*turn_accent, pulse_alpha), pulse_layer.get_rect(),
+                2, border_radius=9,
+            )
+            surface.blit(pulse_layer, (turn_rect.x - 6, turn_rect.y - 6))
         draw_hud_panel(turn_rect, turn_accent, radius=5)
         round_number = int(getattr(battle_engine, "group_round", 1))
         if current_actor == "player":
@@ -5166,13 +5364,53 @@ def main():
                     count_surface,
                     (icon_rect.right - count_surface.get_width() + 1, icon_rect.bottom - 8),
                 )
-                if icon_rect.collidepoint(mouse_position):
-                    tip = small_font.render(f"{status_label}: {count}", True, TEXT_COLOR)
-                    tip_rect = tip.get_rect(topleft=(icon_rect.x, icon_rect.bottom + 1)).inflate(10, 6)
-                    tip_rect.clamp_ip(pygame.Rect(4, 4, WIDTH - 8, HEIGHT - 8))
-                    pygame.draw.rect(surface, (12, 16, 29), tip_rect, border_radius=3)
-                    pygame.draw.rect(surface, PANEL_OUTER_BORDER, tip_rect, 1, border_radius=3)
-                    surface.blit(tip, tip.get_rect(center=tip_rect.center))
+                if (icon_rect.collidepoint(mouse_position)
+                        and not battle_attack_timing["active"]
+                        and not battle_reaction_timing["active"]):
+                    # V2.4: one consistent, readable explanation for every visible battle status.
+                    status_descriptions = {
+                        "burn": "Периодический урон в начале хода, игнорирует защиту.",
+                        "poison": "Периодический урон в начале хода, игнорирует защиту.",
+                        "bleed": "Периодический урон в начале хода, игнорирует защиту.",
+                        "stun": "Персонаж пропускает ход, пока действует оглушение.",
+                        "hidden": "Гоблины не могут выбрать этого персонажа целью.",
+                        "faith_shield": "Снижает физический и магический урон до исчерпания зарядов.",
+                        "taunt": "Противники под действием провокации атакуют выбранную цель.",
+                    }
+                    is_hit_shield = (
+                        status_key == "faith_shield"
+                        or (status_key == "shield" and "оглуш" not in status_label.lower())
+                    )
+                    if status_key == "shield" and "оглуш" in status_label.lower():
+                        status_detail = "Не позволяет наложить оглушение, пока действует иммунитет."
+                    elif status_key == "shield":
+                        status_detail = f"{status_label} снижает физический и магический урон до исчерпания зарядов."
+                    else:
+                        status_detail = status_descriptions.get(status_key, "Временный боевой эффект.")
+                    status_counter = (
+                        f"Зарядов защиты: {count}" if is_hit_shield
+                        else f"Осталось ходов: {count}"
+                    )
+                    if status_key == "taunt":
+                        taunt_target_id = battle_engine.taunt_targets_by_enemy.get(actor_id)
+                        taunt_target_name = battle_engine.actors.get(taunt_target_id, {}).get("name")
+                        if taunt_target_name:
+                            status_detail = f"Этот противник вынужден атаковать {taunt_target_name}."
+                    tooltip_rect = pygame.Rect(18, HEIGHT - 104, min(430, WIDTH - 36), 48)
+                    draw_hud_panel(tooltip_rect, GOLD, radius=4)
+                    title_surface = tooltip_font.render(status_label.upper(), True, GOLD)
+                    counter_surface = small_font.render(status_counter, True, TEXT_COLOR)
+                    detail_lines = wrap_text(small_font, status_detail, tooltip_rect.width - 20)[:1]
+                    detail_surface = small_font.render(
+                        detail_lines[0] if detail_lines else status_detail,
+                        True, (194, 201, 211),
+                    )
+                    surface.blit(title_surface, (tooltip_rect.x + 10, tooltip_rect.y + 4))
+                    counter_surface_rect = counter_surface.get_rect(
+                        midright=(tooltip_rect.right - 10, tooltip_rect.y + 11)
+                    )
+                    surface.blit(counter_surface, counter_surface_rect)
+                    surface.blit(detail_surface, (tooltip_rect.x + 10, tooltip_rect.y + 25))
 
         # Status icons remain close to their owner, but are kept visually secondary.
         for party_index, party_actor_id in enumerate(("player", "dinara")):
@@ -5180,11 +5418,34 @@ def main():
                 party_actor_id, party_panel.x + 245, party_panel.y + 10 + party_index * 35, 12, 5
             )
 
+        hovered_enemy_id = None
+        keyboard_enemy_ids = battle_engine.living("enemy")
+        keyboard_enemy_id = (
+            keyboard_enemy_ids[battle_selected_command]
+            if battle_ui_mode == "target" and 0 <= battle_selected_command < len(keyboard_enemy_ids)
+            else None
+        )
+        if battle_engine.current_actor_id in ("player", "dinara"):
+            hover_pos = pygame.mouse.get_pos()
+            target_hover_hitboxes = []
+            target_slots = ((690, 390), (845, 390))
+            for enemy_index, enemy_id in enumerate(("goblin_1", "goblin_2")):
+                if not battle_engine.actors[enemy_id].get("alive", False):
+                    continue
+                sprite_rect = goblin_base_image.get_rect(midbottom=target_slots[enemy_index]).inflate(12, 12)
+                hp_rect = (
+                    pygame.Rect(568, 14, 184, 48)
+                    if enemy_index == 0 else pygame.Rect(760, 14, 188, 48)
+                ).inflate(5, 5)
+                target_hover_hitboxes.extend(((enemy_id, sprite_rect), (enemy_id, hp_rect)))
+            hovered_enemy_id = _evt005_hit_test_actor(hover_pos, target_hover_hitboxes)
+        target_focus_id = hovered_enemy_id or keyboard_enemy_id
+
         def draw_enemy_healthbar(actor_id, bar_rect, label):
             combatant = battle_engine.actors[actor_id]
             if not combatant.get("alive", False):
                 return
-            selected = battle_selected_target == actor_id
+            selected = battle_selected_target == actor_id or target_focus_id == actor_id
             enemy_turn = battle_engine.current_actor_id == actor_id
             accent = GOLD if selected else ((189, 82, 76) if enemy_turn else (115, 125, 141))
             draw_hud_panel(bar_rect, accent, radius=5)
@@ -5202,6 +5463,7 @@ def main():
                           (bar_rect.right - hp_surface.get_width() - 8, bar_rect.y + 5), TEXT_COLOR)
             track = pygame.Rect(bar_rect.x + 38, bar_rect.y + 22, bar_rect.width - 47, 7)
             draw_hud_bar(track, hp_value / hp_max, (190, 55, 66))
+            draw_hud_hp_feedback(actor_id, track)
             draw_actor_status_icons(actor_id, bar_rect.x + 38, bar_rect.y + 32, 11, 5)
             if selected:
                 marker = [
@@ -5229,26 +5491,52 @@ def main():
                 bark_rect = pygame.Rect(0, 0, bark_width, bark_height)
                 bark_rect.midbottom = (bark_sprite_rect.centerx, bark_sprite_rect.top - 4)
                 bark_rect.clamp_ip(pygame.Rect(6, 145, WIDTH - 12, HEIGHT - 151))
-                pygame.draw.polygon(
-                    surface, (238, 231, 211),
-                    [(bark_rect.centerx - 6, bark_rect.bottom - 2),
-                     (bark_rect.centerx + 6, bark_rect.bottom - 2),
-                     (bark_rect.centerx, bark_rect.bottom + 7)],
+                bark_layer = pygame.Surface(
+                    (bark_rect.width, bark_rect.height + 8), pygame.SRCALPHA
                 )
-                pygame.draw.rect(surface, (238, 231, 211), bark_rect, border_radius=5)
-                pygame.draw.rect(surface, (72, 66, 55), bark_rect, 1, border_radius=5)
-                text_y = bark_rect.y + 6
+                pygame.draw.polygon(
+                    bark_layer, (238, 231, 211, 255),
+                    [(bark_rect.width // 2 - 6, bark_rect.height - 2),
+                     (bark_rect.width // 2 + 6, bark_rect.height - 2),
+                     (bark_rect.width // 2, bark_rect.height + 7)],
+                )
+                local_bark_rect = pygame.Rect(0, 0, bark_rect.width, bark_rect.height)
+                pygame.draw.rect(bark_layer, (238, 231, 211, 255), local_bark_rect, border_radius=5)
+                pygame.draw.rect(bark_layer, (72, 66, 55, 255), local_bark_rect, 1, border_radius=5)
+                text_y = 6
                 for bark_line in bark_line_surfaces:
-                    surface.blit(bark_line, bark_line.get_rect(center=(bark_rect.centerx, text_y + bark_line.get_height() // 2)))
+                    bark_layer.blit(
+                        bark_line,
+                        bark_line.get_rect(center=(bark_rect.width // 2, text_y + bark_line.get_height() // 2)),
+                    )
                     text_y += bark_line.get_height() + 1
+                bark_alpha = min(255, max(0, int(255 * min(1.0, battle_goblin_bark["timer"] / 0.24))))
+                bark_layer.set_alpha(bark_alpha)
+                surface.blit(bark_layer, bark_rect.topleft)
 
         if battle_message_timer > 0.0 and battle_message:
-            msg = small_font.render(battle_message, True, GOLD)
-            msg_rect = msg.get_rect(center=(WIDTH // 2, 278))
-            frame_rect = msg_rect.inflate(20, 12)
-            pygame.draw.rect(surface, (12, 16, 29), frame_rect, border_radius=4)
-            pygame.draw.rect(surface, PANEL_OUTER_BORDER, frame_rect, 1, border_radius=4)
-            surface.blit(msg, msg_rect)
+            toast_width = min(580, WIDTH - 28)
+            toast_rect = pygame.Rect((WIDTH - toast_width) // 2, 94, toast_width, 44)
+            toast_layer = pygame.Surface((toast_rect.width, toast_rect.height), pygame.SRCALPHA)
+            pygame.draw.rect(toast_layer, (9, 13, 20, 220), toast_layer.get_rect(), border_radius=5)
+            pygame.draw.rect(toast_layer, (87, 96, 111, 205), toast_layer.get_rect(), 1, border_radius=5)
+            pygame.draw.rect(toast_layer, (*GOLD, 220), pygame.Rect(1, 7, 3, 30), border_radius=2)
+            message_lines = wrap_text(small_font, battle_message, toast_rect.width - 22)
+            if len(message_lines) > 2:
+                message_lines = message_lines[:2]
+                last_line = message_lines[-1]
+                while last_line and small_font.size(last_line + "…")[0] > toast_rect.width - 22:
+                    last_line = last_line[:-1]
+                message_lines[-1] = last_line.rstrip(" .,;:") + "…"
+            line_height = small_font.get_linesize()
+            text_y = toast_rect.centery - (len(message_lines) * line_height) // 2
+            for message_line in message_lines:
+                message_surface = small_font.render(message_line, True, GOLD)
+                toast_layer.blit(message_surface, message_surface.get_rect(center=(toast_rect.centerx, text_y + line_height // 2)))
+                text_y += line_height
+            toast_alpha = min(255, max(0, int(255 * min(1.0, battle_message_timer / 0.24))))
+            toast_layer.set_alpha(toast_alpha)
+            surface.blit(toast_layer, toast_rect.topleft)
 
         # EVT005 radial combat wheel: command, class-skill, school and item modes.
         # EVT005_RADIAL_REFERENCE_PLACEMENT_V2
@@ -5275,13 +5563,16 @@ def main():
                     cooldown_key and current == "player"
                     and battle_engine.skill_cooldown_remaining("player", cooldown_key) > 0
                 )
+                unavailable_reason = battle_menu_unavailable_reason(label)
+                disabled = bool(unavailable_reason)
+                dimmed = cooling or disabled
                 radius = rect.width // 2 - 2
-                fill = (30, 36, 49) if not cooling else (22, 26, 35)
+                fill = (30, 36, 49) if not dimmed else (22, 26, 35)
                 if selected:
-                    fill = (65, 56, 38) if not cooling else (48, 43, 34)
+                    fill = (65, 56, 38) if not dimmed else (35, 37, 42)
 
                 # Layered rim and a restrained glow give each command node depth without changing hitboxes.
-                if selected:
+                if selected and not disabled:
                     glow_layer = pygame.Surface((rect.width + 18, rect.height + 18), pygame.SRCALPHA)
                     pygame.draw.circle(
                         glow_layer, (238, 190, 91, 54), glow_layer.get_rect().center,
@@ -5292,7 +5583,7 @@ def main():
                 pygame.draw.circle(shadow_layer, (0, 0, 0, 115), shadow_layer.get_rect().center, radius + 3)
                 surface.blit(shadow_layer, (rect.x - 4, rect.y - 1))
                 pygame.draw.circle(surface, (9, 13, 21), rect.center, radius + 2)
-                border_color = GOLD if selected else (MUTED_COLOR if cooling else PANEL_INNER_BORDER)
+                border_color = GOLD if selected and not disabled else (MUTED_COLOR if dimmed else PANEL_INNER_BORDER)
                 pygame.draw.circle(surface, border_color, rect.center, radius, 2 if selected else 1)
                 pygame.draw.circle(surface, fill, rect.center, radius - 2)
                 pygame.draw.arc(
@@ -5307,10 +5598,14 @@ def main():
                 if icon_cell is not None:
                     icon_column, icon_row = icon_cell
                     icon_source = visual_assets["skill_icons"][icon_row][icon_column]
-                    menu_icon = fit_image(icon_source, 32, 32)
+                    menu_icon = fit_image(icon_source, 32, 32).copy()
+                    if disabled:
+                        menu_icon.set_alpha(105)
                     surface.blit(menu_icon, menu_icon.get_rect(center=(rect.centerx, rect.centery - 2)))
                 elif custom_icon is not None:
-                    menu_icon = fit_image(custom_icon, 32, 32)
+                    menu_icon = fit_image(custom_icon, 32, 32).copy()
+                    if disabled:
+                        menu_icon.set_alpha(105)
                     surface.blit(menu_icon, menu_icon.get_rect(center=(rect.centerx, rect.centery - 2)))
                 elif label == "Назад":
                     arrow_color = MUTED_COLOR if not selected else GOLD
@@ -5324,14 +5619,14 @@ def main():
                                      (rect.centerx - 10, rect.centery),
                                      (rect.centerx - 1, rect.centery + 9), 4)
                 else:
-                    letter = tooltip_font.render(label[:1].upper(), True, TEXT_COLOR if not cooling else MUTED_COLOR)
+                    letter = tooltip_font.render(label[:1].upper(), True, TEXT_COLOR if not dimmed else MUTED_COLOR)
                     surface.blit(letter, letter.get_rect(center=rect.center))
 
 
             # Context is presented as a slim instruction strip, like the reference tutorial banner.
             menu_hint_active = battle_tutorial_hint_timers.get("commands", 0.0) > 0.0
             show_hover_details = hover_index is not None
-            if menu_hint_active or show_hover_details:
+            if labels:
                 info_rect = pygame.Rect(18, HEIGHT - 54, WIDTH - 36, 38)
                 draw_hud_panel(info_rect, GOLD if show_hover_details else (113, 124, 143), radius=4)
                 if menu_hint_active and not show_hover_details:
@@ -5347,12 +5642,20 @@ def main():
                         battle_menu_cost_text(info_label),
                         battle_menu_cooldown_text(info_label),
                     ) if part]
+                unavailable_reason = (
+                    None if menu_hint_active and not show_hover_details
+                    else battle_menu_unavailable_reason(info_label)
+                )
+                if unavailable_reason:
+                    description = unavailable_reason
+                    meta_parts = ["НЕДОСТУПНО"]
+                description_color = (225, 137, 126) if unavailable_reason else (194, 201, 211)
                 caption_surface = small_font.render(actor_caption, True, GOLD)
                 label_surface = tooltip_font.render(info_label, True, TEXT_COLOR)
                 surface.blit(caption_surface, (info_rect.x + 10, info_rect.y + 4))
                 surface.blit(label_surface, (info_rect.x + 126, info_rect.y + 2))
                 description_text = " ".join(wrap_text(small_font, description, info_rect.width - 310)[:1])
-                description_surface = small_font.render(description_text, True, (194, 201, 211))
+                description_surface = small_font.render(description_text, True, description_color)
                 surface.blit(description_surface, (info_rect.x + 10, info_rect.y + 21))
                 if meta_parts:
                     meta_text = "  ·  ".join(meta_parts)
@@ -5360,40 +5663,31 @@ def main():
                     meta_x = max(info_rect.x + 390, info_rect.right - meta_surface.get_width() - 10)
                     surface.blit(meta_surface, (meta_x, info_rect.y + 5))
 
-        # Target selection remains a direct battlefield action, not another command wheel.
+        # EVT005_HUD_REFERENCE_POLISH_V2_1
+        # Targets are chosen on the battlefield; the shared strip contains only guidance and Back.
         if battle_ui_mode in ("target", "ally_target"):
-            labels = battle_menu_labels()
-            rects = battle_menu_rects()
             target_mode = battle_ui_mode == "target"
             prompt = "ВЫБЕРИТЕ ПРОТИВНИКА" if target_mode else "ВЫБЕРИТЕ СОЮЗНИКА"
             prompt_hint = (
-                "ЛКМ: персонаж или полоса HP"
-                if target_mode else "ЛКМ: портрет или персонаж"
+                "ЛКМ: противник / HP · ENTER: выбрать · BACKSPACE: назад"
+                if target_mode else "ЛКМ: портрет / персонаж · ENTER: выбрать · BACKSPACE: назад"
             )
-            target_hint_active = battle_tutorial_hint_timers.get(battle_ui_mode, 0.0) > 0.0
             prompt_rect = pygame.Rect(18, HEIGHT - 54, WIDTH - 36, 38)
             draw_hud_panel(prompt_rect, (198, 155, 74), radius=4)
             prompt_text = tooltip_font.render(prompt, True, GOLD)
-            hint_text = small_font.render(prompt_hint if target_hint_active else "ЛКМ / ENTER - выбрать  ·  ESC - назад",
-                                          True, TEXT_COLOR)
+            hint_text = small_font.render(prompt_hint, True, TEXT_COLOR)
             surface.blit(prompt_text, (prompt_rect.x + 12, prompt_rect.y + 4))
             surface.blit(hint_text, (prompt_rect.x + 205, prompt_rect.y + 7))
-            enemy_count = len(battle_engine.living("enemy")) if target_mode else len(battle_engine.living("ally"))
-            for i, (label, rect) in enumerate(zip(labels, rects)):
-                if i >= enemy_count and label == "Назад":
-                    back_fill = (26, 31, 43)
-                    pygame.draw.rect(surface, back_fill, rect, border_radius=5)
-                    pygame.draw.rect(surface, PANEL_INNER_BORDER, rect, 1, border_radius=5)
-                    back_text = small_font.render("Назад", True, TEXT_COLOR)
-                    surface.blit(back_text, back_text.get_rect(center=rect.center))
-                    continue
-                hovered = rect.collidepoint(pygame.mouse.get_pos())
-                selected = i == battle_selected_command
-                pygame.draw.rect(surface, (24, 31, 45), rect, border_radius=5)
-                pygame.draw.rect(surface, GOLD if hovered or selected else PANEL_INNER_BORDER,
-                                 rect, 2 if hovered or selected else 1, border_radius=5)
-                text_s = small_font.render(f"{i + 1}. {label}", True, TEXT_COLOR)
-                surface.blit(text_s, text_s.get_rect(center=rect.center))
+            back_rect = battle_menu_rects()[-1]
+            back_hovered = back_rect.collidepoint(pygame.mouse.get_pos())
+            back_selected = battle_selected_command == len(battle_menu_labels()) - 1
+            pygame.draw.rect(surface, (26, 31, 43), back_rect, border_radius=5)
+            pygame.draw.rect(
+                surface, GOLD if back_hovered or back_selected else PANEL_INNER_BORDER,
+                back_rect, 2 if back_hovered or back_selected else 1, border_radius=5,
+            )
+            back_text = small_font.render("Назад", True, TEXT_COLOR)
+            surface.blit(back_text, back_text.get_rect(center=back_rect.center))
 
         if battle_attack_timing["active"] or battle_reaction_timing["active"]:
             challenge = battle_attack_timing if battle_attack_timing["active"] else battle_reaction_timing
@@ -5635,6 +5929,13 @@ def main():
         nonlocal battle_selected_target, battle_selected_target_timer, battle_pending_action
         if battle_engine is None:
             return
+        current_labels = battle_menu_labels()
+        if 0 <= command_index < len(current_labels):
+            unavailable_reason = battle_menu_unavailable_reason(current_labels[command_index])
+            if unavailable_reason:
+                battle_message = unavailable_reason
+                battle_message_timer = 1.5
+                return
         if battle_engine.current_actor_id == "dinara":
             handle_dinara_battle_command(command_index)
             return
@@ -7533,6 +7834,32 @@ def main():
                     battle_goblin_bark.update({"actor_id": None, "text": "", "timer": 0.0})
             if battle_message_timer > 0.0:
                 battle_message_timer = max(0.0, battle_message_timer - dt)
+            for feedback_actor_id, feedback_state in tuple(battle_hud_hp_feedback.items()):
+                feedback_state["timer"] = max(0.0, feedback_state["timer"] - dt)
+                if feedback_state["timer"] <= 0.0:
+                    battle_hud_hp_feedback.pop(feedback_actor_id, None)
+            if battle_engine is not None:
+                for feedback_actor_id in ("player", "dinara", "goblin_1", "goblin_2"):
+                    feedback_actor = battle_engine.actors.get(feedback_actor_id)
+                    if feedback_actor is None:
+                        continue
+                    max_hp = max(1, int(feedback_actor.get("max_hp", 1)))
+                    current_hp = max(0, min(max_hp, int(feedback_actor.get("hp", 0))))
+                    previous_hp = battle_hud_hp_snapshots.get(feedback_actor_id)
+                    feedback_kind = (
+                        _evt005_hp_feedback_kind(previous_hp, current_hp)
+                        if previous_hp is not None else None
+                    )
+                    if feedback_kind is not None:
+                        previous_hp = max(0, min(max_hp, int(previous_hp)))
+                        battle_hud_hp_feedback[feedback_actor_id] = {
+                            "before_ratio": previous_hp / max_hp,
+                            "after_ratio": current_hp / max_hp,
+                            "kind": feedback_kind,
+                            "timer": 0.72,
+                            "duration": 0.72,
+                        }
+                    battle_hud_hp_snapshots[feedback_actor_id] = current_hp
             if battle_selected_target_timer > 0.0:
                 battle_selected_target_timer = max(0.0, battle_selected_target_timer - dt)
                 if battle_selected_target_timer <= 0.0:
@@ -7550,6 +7877,16 @@ def main():
                 if battle_reaction_timing["elapsed"] >= battle_reaction_timing["duration"]:
                     resolve_battle_reaction("miss")
             current = battle_engine.current_actor_id if battle_engine else None
+            # Detect the actor handoff without changing initiative, recovery, or action timing.
+            if current in ("player", "dinara", "goblin_1", "goblin_2"):
+                if current != battle_hud_transition["actor_id"]:
+                    battle_hud_transition.update({"actor_id": current, "timer": 0.78})
+                else:
+                    battle_hud_transition["timer"] = max(
+                        0.0, battle_hud_transition["timer"] - dt
+                    )
+            else:
+                battle_hud_transition.update({"actor_id": current, "timer": 0.0})
             if current in ("goblin_1", "goblin_2") and not battle_reaction_timing["active"]:
                 battle_ai_elapsed += dt
                 if battle_ai_elapsed >= 0.55:
@@ -8990,31 +9327,40 @@ def main():
                     pygame.draw.polygon(frame, GOLD, marker_points_inner)
 
                 enemy_slots = ((690, 390), (845, 390))
-                # Build hitboxes from the actual on-screen goblin sprites.
-                # Hover preview works whenever the player can act, not only over target-list rows.
+                # Hover and click use the same enlarged sprite + HP-panel hitboxes for both party turns.
                 mouse_pos = pygame.mouse.get_pos()
                 enemy_hitboxes = []
                 for enemy_index, enemy_id in enumerate(("goblin_1", "goblin_2")):
                     if not battle_engine.actors[enemy_id]["alive"]:
                         continue
-                    sprite_rect = goblin_base_image.get_rect(midbottom=enemy_slots[enemy_index])
-                    hit_rect = sprite_rect.inflate(10, 10)
-                    enemy_hitboxes.append((
-                        enemy_id,
-                        (hit_rect.left, hit_rect.top, hit_rect.right, hit_rect.bottom),
-                    ))
+                    sprite_rect = goblin_base_image.get_rect(midbottom=enemy_slots[enemy_index]).inflate(12, 12)
+                    hp_bar_rect = (
+                        pygame.Rect(568, 14, 184, 48)
+                        if enemy_index == 0
+                        else pygame.Rect(760, 14, 188, 48)
+                    ).inflate(5, 5)
+                    for hit_rect in (sprite_rect, hp_bar_rect):
+                        enemy_hitboxes.append((
+                            enemy_id,
+                            (hit_rect.left, hit_rect.top, hit_rect.right, hit_rect.bottom),
+                        ))
                 hovered_target_id = (
                     _evt005_hit_test_enemy(mouse_pos, enemy_hitboxes)
-                    if battle_engine.current_actor_id == "player"
+                    if battle_engine.current_actor_id in ("player", "dinara")
                     else None
                 )
+                keyboard_target_id = None
+                if battle_ui_mode == "target" and hovered_target_id is None:
+                    keyboard_targets = battle_engine.living("enemy")
+                    if 0 <= battle_selected_command < len(keyboard_targets):
+                        keyboard_target_id = keyboard_targets[battle_selected_command]
 
                 for enemy_index, enemy_id in enumerate(("goblin_1", "goblin_2")):
                     enemy = battle_engine.actors[enemy_id]
                     enemy_rect = goblin_base_image.get_rect(midbottom=enemy_slots[enemy_index])
                     target_is_highlighted = (
                         enemy_id == battle_selected_target and battle_selected_target_timer > 0.0
-                    ) or enemy_id == hovered_target_id
+                    ) or enemy_id == hovered_target_id or enemy_id == keyboard_target_id
 
                     # A soft ground aura plus a double outline makes the selected target obvious.
                     if target_is_highlighted:
@@ -9081,41 +9427,6 @@ def main():
                         effect_sprite.set_alpha(255)
 
                 draw_battle_hud(frame)
-                if battle_ui_mode == "target":
-                    for target_i, target_id in enumerate(battle_engine.living("enemy")):
-                        rect = pygame.Rect(650, 330 + target_i * 65, 260, 58)
-                        pygame.draw.rect(frame, (18, 24, 37), rect, border_radius=4)
-                        panel_hovered = rect.collidepoint(pygame.mouse.get_pos())
-                        pygame.draw.rect(
-                            frame,
-                            GOLD if panel_hovered else PANEL_INNER_BORDER,
-                            rect,
-                            2 if panel_hovered else 1,
-                            border_radius=4,
-                        )
-                        label = small_font.render(f"{target_i + 1}. {battle_engine.actors[target_id]['name']} — выбрать цель", True, TEXT_COLOR)
-                        frame.blit(label, label.get_rect(center=rect.center))
-                if battle_ui_mode == "skills" and battle_engine.player_class != "mage":
-                    note = small_font.render("Выберите способность класса. Улучшения ранга действуют в бою.", True, GOLD)
-                    frame.blit(note, (18, HEIGHT - 153))
-                elif battle_ui_mode == "skills" and battle_engine.player_class == "mage":
-                    note = small_font.render("Выберите одну из трёх школ магии", True, GOLD)
-                    frame.blit(note, (18, HEIGHT - 153))
-                elif battle_ui_mode in ("mage_fire", "mage_ice", "mage_arcane"):
-                    school_names = {"mage_fire": "Школа огня", "mage_ice": "Школа льда", "mage_arcane": "Школа арканы"}
-                    note = small_font.render(f"{school_names[battle_ui_mode]} — выберите заклинание", True, GOLD)
-                    frame.blit(note, (18, HEIGHT - 153))
-                elif battle_ui_mode == "ally_target":
-                    note = small_font.render("Выберите союзника для Святой молитвы", True, GOLD)
-                    frame.blit(note, (300, HEIGHT - 94))
-                elif battle_ui_mode == "items":
-                    note = small_font.render("Выберите союзника для лечебного зелья", True, GOLD)
-                    frame.blit(note, (18, HEIGHT - 94))
-                actor_id = battle_engine.current_actor_id
-                if actor_id:
-                    turn_name = battle_engine.actors[actor_id]["name"]
-                    turn_surface = small_font.render(f"Ход: {turn_name}", True, GOLD)
-                    frame.blit(turn_surface, (WIDTH // 2 - turn_surface.get_width() // 2, 250))
 
         elif stage == "battle_class_notice":
             frame.blit(kitchen_room, (0, 0))
