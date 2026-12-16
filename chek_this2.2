@@ -3199,9 +3199,72 @@ def _evt005_hit_test_actor(mouse_pos, actor_hitboxes):
     return None
 
 
+def _evt005_enemy_target_hitboxes(living_enemy_ids, enemy_image):
+    """Shared sprite and HP-card hitboxes for enemy hover, focus and clicks."""
+    living = set(living_enemy_ids or ())
+    enemy_order = ("goblin_1", "goblin_2")
+    enemy_slots = ((690, 390), (845, 390))
+    hp_panels = (
+        pygame.Rect(568, 14, 184, 48),
+        pygame.Rect(760, 14, 188, 48),
+    )
+    hitboxes = []
+    for index, actor_id in enumerate(enemy_order):
+        if actor_id not in living:
+            continue
+        if enemy_image is not None:
+            sprite_rect = enemy_image.get_rect(midbottom=enemy_slots[index]).inflate(12, 12)
+            hitboxes.append((actor_id, sprite_rect))
+        hitboxes.append((actor_id, hp_panels[index].inflate(5, 5)))
+    return hitboxes
+
+
+def _evt005_ally_target_hitboxes(living_ally_ids, player_image=None, dinara_image=None):
+    """Shared party-row and character-sprite hitboxes for ally hover and clicks."""
+    living = set(living_ally_ids or ())
+    row_rects = {
+        "player": pygame.Rect(12, 16, 330, 30),
+        "dinara": pygame.Rect(12, 51, 330, 30),
+    }
+    images = {"player": player_image, "dinara": dinara_image}
+    hitboxes = []
+    for actor_id in ("player", "dinara"):
+        if actor_id not in living:
+            continue
+        hitboxes.append((actor_id, row_rects[actor_id]))
+        image = images.get(actor_id)
+        foot = _evt005_active_actor_anchor(actor_id)
+        if image is not None and foot is not None:
+            sprite_rect = image.get_rect(midbottom=foot).inflate(16, 14)
+            hitboxes.append((actor_id, sprite_rect))
+    return hitboxes
+
+
+def _evt005_target_return_state(previous_mode, previous_index):
+    """Sanitize the menu state to restore after cancelling target selection."""
+    allowed_modes = ("commands", "skills", "mage_fire", "mage_ice", "mage_arcane", "items")
+    mode = previous_mode if previous_mode in allowed_modes else "commands"
+    try:
+        index = max(0, int(previous_index))
+    except (TypeError, ValueError, OverflowError):
+        index = 0
+    return mode, index
+
+
 def _evt005_active_actor_anchor(actor_id):
     """Battlefield foot coordinates for controllable party members."""
     return {"player": (190, 390), "dinara": (375, 390)}.get(actor_id)
+
+
+def _evt005_time_rift_status_entry(combatant):
+    """Return a HUD row for an active turn-skipping time-rift effect."""
+    try:
+        turns = max(0, int(combatant.get("time_rift_turns", 0) or 0))
+    except (AttributeError, TypeError, ValueError, OverflowError):
+        return None
+    if turns <= 0:
+        return None
+    return ("arcane", turns, "Временной разлом")
 
 
 def _evt005_hp_feedback_kind(previous_hp, current_hp):
@@ -3216,6 +3279,16 @@ def _evt005_hp_feedback_kind(previous_hp, current_hp):
     if current_value > previous_value:
         return "heal"
     return None
+
+
+def _evt005_split_status_entries(entries, max_visible):
+    # Split visible status icons from effects summarized by the overflow badge.
+    rows = list(entries or [])
+    try:
+        limit = max(0, int(max_visible))
+    except (TypeError, ValueError, OverflowError):
+        limit = 0
+    return rows[:limit], rows[limit:]
 
 
 def _evt005_battle_self_test():
@@ -3437,16 +3510,16 @@ def _evt005_battle_self_test():
                 assert not radial_rects[left_index].colliderect(radial_rects[right_index])
 
     # Reference layout: wheel follows the active party member and stays clear of the context panel.
-    player_center = _evt005_radial_menu_center(960, 576, "player")
-    dinara_center = _evt005_radial_menu_center(960, 576, "dinara")
+    player_center = _evt005_radial_menu_center(WIDTH, HEIGHT, "player")
+    dinara_center = _evt005_radial_menu_center(WIDTH, HEIGHT, "dinara")
     assert player_center[0] < dinara_center[0]
     assert player_center != dinara_center
     for actor_id in ("player", "dinara"):
         for radial_mode, radial_count in (("commands", 4), ("commands", 3),
                                           ("skills", 5), ("skills", 6), ("items", 3)):
-            radial_rects = _evt005_radial_menu_rects(960, 576, radial_count, radial_mode, actor_id)
+            radial_rects = _evt005_radial_menu_rects(WIDTH, HEIGHT, radial_count, radial_mode, actor_id)
             assert len(radial_rects) == radial_count
-            assert all(rect.left >= 0 and rect.top >= 0 and rect.right <= 960 and rect.bottom <= 576
+            assert all(rect.left >= 0 and rect.top >= 0 and rect.right <= WIDTH and rect.bottom <= HEIGHT
                        for rect in radial_rects)
             for left_index in range(len(radial_rects)):
                 for right_index in range(left_index + 1, len(radial_rects)):
@@ -3454,14 +3527,14 @@ def _evt005_battle_self_test():
             # The lower command node must remain clear of the contextual description card.
             assert max(rect.bottom for rect in radial_rects) < 450
 
-    # Combat HUD geometry at the game's 960x576 reference resolution.
+    # Combat HUD geometry at the active 960x540 game resolution.
     party_panel = pygame.Rect(12, 12, 360, 116)
     potion_panel = pygame.Rect(386, 14, 140, 32)
     turn_panel = pygame.Rect(960 - 190, 12, 178, 36)
     goblin_one_panel = pygame.Rect(660 - 78, 148, 156, 39)
     goblin_two_panel = pygame.Rect(840 - 78, 148, 156, 39)
     hud_panels = (party_panel, potion_panel, turn_panel, goblin_one_panel, goblin_two_panel)
-    assert all(rect.left >= 0 and rect.top >= 0 and rect.right <= 960 and rect.bottom <= 576
+    assert all(rect.left >= 0 and rect.top >= 0 and rect.right <= WIDTH and rect.bottom <= HEIGHT
                for rect in hud_panels)
     assert not party_panel.colliderect(potion_panel)
     assert not potion_panel.colliderect(turn_panel)
@@ -3483,6 +3556,71 @@ def _evt005_battle_self_test():
     assert _evt005_hp_feedback_kind(44, 55) == "heal"
     assert _evt005_hp_feedback_kind(55, 55) is None
     assert _evt005_hp_feedback_kind(None, 55) is None
+
+    # Status HUD keeps overflowed effects discoverable instead of silently dropping them.
+    status_rows = [
+        ("burn", 2, "Горение"),
+        ("poison", 3, "Яд"),
+        ("bleed", 4, "Кровотечение"),
+        ("stun", 1, "Оглушение"),
+        ("shield", 2, "Иммунитет к оглушению"),
+        ("hidden", 2, "Скрытность"),
+        ("faith_shield", 2, "Щит веры"),
+        ("taunt", 1, "Провокация"),
+    ]
+    visible_status_rows, hidden_status_rows = _evt005_split_status_entries(status_rows, 5)
+    assert visible_status_rows == status_rows[:5]
+    assert hidden_status_rows == status_rows[5:]
+    all_status_rows, no_hidden_status_rows = _evt005_split_status_entries(status_rows, 8)
+    assert all_status_rows == status_rows and no_hidden_status_rows == []
+    empty_status_rows, empty_hidden_status_rows = _evt005_split_status_entries([], 5)
+    assert empty_status_rows == [] and empty_hidden_status_rows == []
+
+    # V3.0: shared hitboxes must resolve the same actor for sprite and HP-card clicks.
+    class _HudHitboxSpriteProbe:
+        def __init__(self, width, height):
+            self.width = width
+            self.height = height
+
+        def get_rect(self, midbottom):
+            return pygame.Rect(
+                int(midbottom[0] - self.width // 2),
+                int(midbottom[1] - self.height),
+                self.width, self.height,
+            )
+
+    enemy_hitboxes_probe = _evt005_enemy_target_hitboxes(
+        ["goblin_1", "goblin_2"], _HudHitboxSpriteProbe(80, 100)
+    )
+    assert _evt005_hit_test_actor((690, 320), enemy_hitboxes_probe) == "goblin_1"
+    assert _evt005_hit_test_actor((660, 30), enemy_hitboxes_probe) == "goblin_1"
+    assert _evt005_hit_test_actor((845, 320), enemy_hitboxes_probe) == "goblin_2"
+    assert _evt005_hit_test_actor((840, 30), enemy_hitboxes_probe) == "goblin_2"
+    assert _evt005_enemy_target_hitboxes([], _HudHitboxSpriteProbe(80, 100)) == []
+
+    ally_hitboxes_probe = _evt005_ally_target_hitboxes(
+        ["player", "dinara"], _HudHitboxSpriteProbe(60, 80), _HudHitboxSpriteProbe(50, 70)
+    )
+    assert _evt005_hit_test_actor((100, 25), ally_hitboxes_probe) == "player"
+    assert _evt005_hit_test_actor((100, 65), ally_hitboxes_probe) == "dinara"
+    assert _evt005_hit_test_actor((190, 350), ally_hitboxes_probe) == "player"
+    assert _evt005_hit_test_actor((375, 350), ally_hitboxes_probe) == "dinara"
+    dinara_only_hitboxes = _evt005_ally_target_hitboxes(
+        ["dinara"], _HudHitboxSpriteProbe(60, 80), _HudHitboxSpriteProbe(50, 70)
+    )
+    assert _evt005_hit_test_actor((100, 25), dinara_only_hitboxes) is None
+
+    assert _evt005_target_return_state("skills", 2) == ("skills", 2)
+    assert _evt005_target_return_state("mage_arcane", 3) == ("mage_arcane", 3)
+    assert _evt005_target_return_state("target", 4) == ("commands", 4)
+    assert _evt005_target_return_state("commands", -2) == ("commands", 0)
+    assert _evt005_target_return_state("skills", None) == ("skills", 0)
+    assert _evt005_time_rift_status_entry({"time_rift_turns": 1}) == ("arcane", 1, "Временной разлом")
+    assert _evt005_time_rift_status_entry({"time_rift_turns": 2}) == ("arcane", 2, "Временной разлом")
+    assert _evt005_time_rift_status_entry({"time_rift_turns": 0}) is None
+    assert _evt005_time_rift_status_entry({}) is None
+    assert _evt005_time_rift_status_entry(None) is None
+    assert "arcane" in BATTLE_STATUS_ICON_CELLS
 
     # Active party-member indicators are anchored only to controllable heroes.
     assert _evt005_active_actor_anchor("player") == (190, 390)
@@ -3527,9 +3665,9 @@ def _evt005_battle_self_test():
     hud_turn = pygame.Rect(430, 18, 128, 44)
     hud_enemy_1 = pygame.Rect(568, 14, 184, 48)
     hud_enemy_2 = pygame.Rect(760, 14, 188, 48)
-    hud_prompt = pygame.Rect(18, 576 - 54, 960 - 36, 38)
+    hud_prompt = pygame.Rect(18, HEIGHT - 54, WIDTH - 36, 38)
     hud_rects = (hud_party, hud_potion, hud_turn, hud_enemy_1, hud_enemy_2, hud_prompt)
-    assert all(rect.left >= 0 and rect.top >= 0 and rect.right <= 960 and rect.bottom <= 576 for rect in hud_rects)
+    assert all(rect.left >= 0 and rect.top >= 0 and rect.right <= WIDTH and rect.bottom <= HEIGHT for rect in hud_rects)
     assert not hud_party.colliderect(hud_potion)
     assert not hud_potion.colliderect(hud_turn)
     assert not hud_turn.colliderect(hud_enemy_1)
@@ -3734,6 +3872,8 @@ def main():
     battle_hud_hp_feedback = {}
     battle_goblin_bark = {"actor_id": None, "text": "", "timer": 0.0}
     battle_ui_mode = "commands"
+    battle_return_ui_mode = "commands"
+    battle_return_selected_command = 0
     battle_selected_command = 0
     battle_tutorial_hint_seen = set()
     battle_tutorial_hint_timers = {"commands": 0.0, "target": 0.0, "ally_target": 0.0}
@@ -4178,6 +4318,7 @@ def main():
         nonlocal battle_message, battle_message_timer, battle_ui_mode, battle_goblin_bark
         nonlocal battle_round, battle_turn_owner, battle_selected_target
         nonlocal battle_selected_target_timer, battle_pending_action
+        nonlocal battle_return_ui_mode, battle_return_selected_command
         nonlocal stage, battle_story_goblins_visible, dialogue_elapsed
         class_name = selected_class_data.get("name") if selected_class_data else ""
         class_key = {"ВОИН": "warrior", "ПЛУТ": "rogue", "ПАЛАДИН": "paladin", "МАГ": "mage"}.get(class_name)
@@ -4218,6 +4359,8 @@ def main():
         battle_hud_hp_feedback.clear()
         battle_goblin_bark.update({"actor_id": None, "text": "", "timer": 0.0})
         battle_ui_mode = "commands"
+        battle_return_ui_mode = "commands"
+        battle_return_selected_command = 0
         battle_story_goblins_visible = True
         stage = "battle"
         print("[EVT005][BATTLE] First goblin encounter started.")
@@ -4908,6 +5051,30 @@ def main():
             return hidden_targets + [back_rect]
         return [pygame.Rect(12 + i * 207, HEIGHT - 70, 200, 55) for i in range(len(labels))]
 
+    def enter_battle_target_mode(target_mode, selected_index):
+        nonlocal battle_ui_mode, battle_selected_command
+        nonlocal battle_return_ui_mode, battle_return_selected_command
+        if target_mode not in ("target", "ally_target"):
+            return False
+        previous_mode, previous_index = _evt005_target_return_state(
+            battle_ui_mode, selected_index
+        )
+        battle_return_ui_mode = previous_mode
+        battle_return_selected_command = previous_index
+        battle_ui_mode = target_mode
+        battle_selected_command = 0
+        return True
+
+    def restore_battle_menu():
+        nonlocal battle_ui_mode, battle_selected_command, battle_pending_action
+        mode, index = _evt005_target_return_state(
+            battle_return_ui_mode, battle_return_selected_command
+        )
+        labels = battle_menu_labels(mode)
+        battle_ui_mode = mode
+        battle_selected_command = min(index, max(0, len(labels) - 1))
+        battle_pending_action = None
+
     def battle_menu_description(label):
         descriptions = {
             "Атака": "Выберите противника для основной атаки вашего класса.",
@@ -5116,6 +5283,8 @@ def main():
     # EVT005_HUD_REFERENCE_POLISH_V2_4
     # EVT005_HUD_REFERENCE_POLISH_V2_5
     # EVT005_HUD_REFERENCE_POLISH_V2_6
+    # EVT005_HUD_REFERENCE_POLISH_V2_7
+    # EVT005_HUD_REFERENCE_OVERHAUL_V3_0
     def draw_battle_hud(surface):
         # EVT005_HUD_FINISHING_V2
         if battle_engine is None:
@@ -5244,24 +5413,10 @@ def main():
         if battle_ui_mode == "ally_target":
             hover_pos = pygame.mouse.get_pos()
             ally_ids = battle_engine.living("ally")
-            ally_hover_hitboxes = []
-            party_hitboxes = {
-                "player": pygame.Rect(12, 16, 330, 30),
-                "dinara": pygame.Rect(12, 51, 330, 30),
-            }
-            for ally_id in ally_ids:
-                row_hitbox = party_hitboxes.get(ally_id)
-                if row_hitbox is not None:
-                    ally_hover_hitboxes.append((ally_id, row_hitbox))
             player_image_for_hover = kitchen_class_images[selected_class] if selected_class is not None else None
-            if "player" in ally_ids and player_image_for_hover is not None:
-                ally_hover_hitboxes.append((
-                    "player", player_image_for_hover.get_rect(midbottom=(190, 390)).inflate(16, 14)
-                ))
-            if "dinara" in ally_ids and kitchen_dinara_image is not None:
-                ally_hover_hitboxes.append((
-                    "dinara", kitchen_dinara_image.get_rect(midbottom=(375, 390)).inflate(16, 14)
-                ))
+            ally_hover_hitboxes = _evt005_ally_target_hitboxes(
+                ally_ids, player_image_for_hover, kitchen_dinara_image
+            )
             hovered_ally_id = _evt005_hit_test_actor(hover_pos, ally_hover_hitboxes)
             keyboard_ally_id = (
                 ally_ids[battle_selected_command]
@@ -5333,6 +5488,9 @@ def main():
                 entries.append(("bleed", combatant["bleed_turns"], "Кровотечение"))
             if combatant.get("stun_turns", 0):
                 entries.append(("stun", combatant["stun_turns"], "Оглушение"))
+            time_rift_entry = _evt005_time_rift_status_entry(combatant)
+            if time_rift_entry is not None:
+                entries.append(time_rift_entry)
             if combatant.get("stun_immunity_turns", 0):
                 entries.append(("shield", combatant["stun_immunity_turns"], "Иммунитет к оглушению"))
             if combatant.get("hidden_turns", 0):
@@ -5348,7 +5506,9 @@ def main():
 
         def draw_actor_status_icons(actor_id, start_x, start_y, icon_size=14, max_icons=7):
             mouse_position = pygame.mouse.get_pos()
-            for badge_index, (status_key, count, status_label) in enumerate(actor_status_entries(actor_id)[:max_icons]):
+            status_entries = actor_status_entries(actor_id)
+            visible_entries, hidden_entries = _evt005_split_status_entries(status_entries, max_icons)
+            for badge_index, (status_key, count, status_label) in enumerate(visible_entries):
                 if status_key not in BATTLE_STATUS_ICON_CELLS:
                     continue
                 icon_source = visual_assets["status_icons"].get(status_key)
@@ -5376,6 +5536,7 @@ def main():
                         "hidden": "Гоблины не могут выбрать этого персонажа целью.",
                         "faith_shield": "Снижает физический и магический урон до исчерпания зарядов.",
                         "taunt": "Противники под действием провокации атакуют выбранную цель.",
+                        "arcane": "Временной разлом задерживает следующее действие цели.",
                     }
                     is_hit_shield = (
                         status_key == "faith_shield"
@@ -5412,10 +5573,49 @@ def main():
                     surface.blit(counter_surface, counter_surface_rect)
                     surface.blit(detail_surface, (tooltip_rect.x + 10, tooltip_rect.y + 25))
 
+            if hidden_entries:
+                overflow_label = f"+{len(hidden_entries)}"
+                overflow_rect = pygame.Rect(
+                    start_x + len(visible_entries) * (icon_size + 2),
+                    start_y - 2,
+                    18,
+                    max(icon_size, tooltip_font.get_height()),
+                )
+                overflow_hovered = overflow_rect.collidepoint(mouse_position)
+                pygame.draw.rect(surface, (34, 40, 50), overflow_rect, border_radius=3)
+                pygame.draw.rect(
+                    surface,
+                    GOLD if overflow_hovered else (126, 137, 153),
+                    overflow_rect,
+                    1,
+                    border_radius=3,
+                )
+                overflow_surface = tooltip_font.render(overflow_label, True, (218, 225, 235))
+                surface.blit(overflow_surface, overflow_surface.get_rect(center=overflow_rect.center))
+
+                if (overflow_hovered
+                        and not battle_attack_timing["active"]
+                        and not battle_reaction_timing["active"]):
+                    hidden_summary = " · ".join(
+                        f"{status_label} ({count})"
+                        for _status_key, count, status_label in hidden_entries
+                    )
+                    tooltip_rect = pygame.Rect(18, HEIGHT - 118, min(580, WIDTH - 36), 62)
+                    draw_hud_panel(tooltip_rect, GOLD, radius=4)
+                    title_surface = tooltip_font.render("ДОПОЛНИТЕЛЬНЫЕ ЭФФЕКТЫ", True, GOLD)
+                    surface.blit(title_surface, (tooltip_rect.x + 10, tooltip_rect.y + 4))
+                    detail_lines = wrap_text(small_font, hidden_summary, tooltip_rect.width - 20)[:2]
+                    for line_index, detail_line in enumerate(detail_lines):
+                        detail_surface = small_font.render(detail_line, True, (194, 201, 211))
+                        surface.blit(
+                            detail_surface,
+                            (tooltip_rect.x + 10, tooltip_rect.y + 22 + line_index * small_font.get_linesize()),
+                        )
+
         # Status icons remain close to their owner, but are kept visually secondary.
         for party_index, party_actor_id in enumerate(("player", "dinara")):
             draw_actor_status_icons(
-                party_actor_id, party_panel.x + 245, party_panel.y + 10 + party_index * 35, 12, 5
+                party_actor_id, party_panel.x + 232, party_panel.y + 10 + party_index * 35, 12, 5
             )
 
         hovered_enemy_id = None
@@ -5427,17 +5627,9 @@ def main():
         )
         if battle_engine.current_actor_id in ("player", "dinara"):
             hover_pos = pygame.mouse.get_pos()
-            target_hover_hitboxes = []
-            target_slots = ((690, 390), (845, 390))
-            for enemy_index, enemy_id in enumerate(("goblin_1", "goblin_2")):
-                if not battle_engine.actors[enemy_id].get("alive", False):
-                    continue
-                sprite_rect = goblin_base_image.get_rect(midbottom=target_slots[enemy_index]).inflate(12, 12)
-                hp_rect = (
-                    pygame.Rect(568, 14, 184, 48)
-                    if enemy_index == 0 else pygame.Rect(760, 14, 188, 48)
-                ).inflate(5, 5)
-                target_hover_hitboxes.extend(((enemy_id, sprite_rect), (enemy_id, hp_rect)))
+            target_hover_hitboxes = _evt005_enemy_target_hitboxes(
+                keyboard_enemy_ids, goblin_base_image
+            )
             hovered_enemy_id = _evt005_hit_test_actor(hover_pos, target_hover_hitboxes)
         target_focus_id = hovered_enemy_id or keyboard_enemy_id
 
@@ -5464,7 +5656,7 @@ def main():
             track = pygame.Rect(bar_rect.x + 38, bar_rect.y + 22, bar_rect.width - 47, 7)
             draw_hud_bar(track, hp_value / hp_max, (190, 55, 66))
             draw_hud_hp_feedback(actor_id, track)
-            draw_actor_status_icons(actor_id, bar_rect.x + 38, bar_rect.y + 32, 11, 5)
+            draw_actor_status_icons(actor_id, bar_rect.x + 38, bar_rect.y + 32, 11, 8)
             if selected:
                 marker = [
                     (bar_rect.x - 5, bar_rect.centery),
@@ -5865,8 +6057,7 @@ def main():
         if battle_ui_mode == "commands":
             if command_index == 0:
                 battle_pending_action = "dinara_attack"
-                battle_ui_mode = "target"
-                battle_selected_command = 0
+                enter_battle_target_mode("target", command_index)
             elif command_index == 1:
                 battle_ui_mode = "items"
                 battle_selected_command = 0
@@ -5901,9 +6092,7 @@ def main():
                 else:
                     finish_dinara_action(False, "", "Цель больше недоступна.")
             else:
-                battle_ui_mode = "commands"
-                battle_selected_command = 0
-                battle_pending_action = None
+                restore_battle_menu()
 
         elif battle_ui_mode == "items":
             if command_index == 0:
@@ -5969,8 +6158,7 @@ def main():
         if battle_ui_mode == "commands":
             if command_index == 0:
                 battle_pending_action = "basic"
-                battle_ui_mode = "target"
-                battle_selected_command = 0
+                enter_battle_target_mode("target", command_index)
             elif command_index == 1:
                 battle_ui_mode = "skills"
                 battle_selected_command = 0
@@ -5999,8 +6187,7 @@ def main():
             elif player_class == "warrior":
                 if command_index == 0:
                     battle_pending_action = "basic"
-                    battle_ui_mode = "target"
-                    battle_selected_command = 0
+                    enter_battle_target_mode("target", command_index)
                 elif command_index == 1:
                     if not battle_attack_timing.get("resolving"):
                         begin_battle_attack_timing("player", None, "circle_attack", command_index, ui_mode="skills")
@@ -6026,8 +6213,7 @@ def main():
             elif player_class == "rogue":
                 if command_index == 0:
                     battle_pending_action = "venom"
-                    battle_ui_mode = "target"
-                    battle_selected_command = 0
+                    enter_battle_target_mode("target", command_index)
                 elif command_index == 1:
                     if not battle_attack_timing.get("resolving"):
                         begin_battle_attack_timing("player", None, "fan_blades", command_index, ui_mode="skills")
@@ -6044,16 +6230,14 @@ def main():
                     show_result(success, "Разбойник исчезает в тени.", "Недостаточно Stamina для Прыжка в тень.")
                 elif command_index == 3:
                     battle_pending_action = "head_strike"
-                    battle_ui_mode = "target"
-                    battle_selected_command = 0
+                    enter_battle_target_mode("target", command_index)
                 else:
                     battle_ui_mode = "commands"
                     battle_selected_command = 0
             elif player_class == "paladin":
                 if command_index == 0:
                     battle_pending_action = "basic"
-                    battle_ui_mode = "target"
-                    battle_selected_command = 0
+                    enter_battle_target_mode("target", command_index)
                 elif command_index == 1:
                     success = battle_engine.player_faith_shield()
                     if success:
@@ -6065,8 +6249,7 @@ def main():
                     )
                 elif command_index == 2:
                     battle_pending_action = "paladin_heal_single"
-                    battle_ui_mode = "ally_target"
-                    battle_selected_command = 0
+                    enter_battle_target_mode("ally_target", command_index)
                 elif command_index == 3:
                     success = battle_engine.player_holy_prayer(group=True)
                     event = battle_engine.last_action_event or {}
@@ -6098,8 +6281,7 @@ def main():
                 if spell_key in ("fireball", "burning_mark", "ice_shard", "ice_chains",
                                  "arcane_bolt", "mana_siphon", "time_rift"):
                     battle_pending_action = spell_key
-                    battle_ui_mode = "target"
-                    battle_selected_command = 0
+                    enter_battle_target_mode("target", command_index)
                 else:
                     success = battle_engine.player_mage_spell(spell_key)
                     event = battle_engine.last_action_event or {}
@@ -6175,9 +6357,7 @@ def main():
                     battle_message = "Действие недоступно: проверьте ресурс или цель."
                     battle_message_timer = 1.3
             else:
-                battle_ui_mode = "commands"
-                battle_selected_command = 0
-                battle_pending_action = None
+                restore_battle_menu()
         elif battle_ui_mode == "ally_target":
             ally_ids = battle_engine.living("ally")
             if command_index < len(ally_ids):
@@ -6194,9 +6374,7 @@ def main():
                     "Недостаточно MP или выбранный союзник не нуждается в лечении."
                 )
             else:
-                battle_ui_mode = "commands"
-                battle_selected_command = 0
-                battle_pending_action = None
+                restore_battle_menu()
         elif battle_ui_mode == "items":
             if command_index == 0:
                 target_id = "player"
@@ -8069,11 +8247,14 @@ def main():
                         if event.key in (pygame.K_1, pygame.K_2, pygame.K_3, pygame.K_4):
                             handle_battle_command(event.key - pygame.K_1)
                         elif event.key == pygame.K_BACKSPACE:
-                            if battle_ui_mode in ("mage_fire", "mage_ice", "mage_arcane"):
+                            if battle_ui_mode in ("target", "ally_target"):
+                                restore_battle_menu()
+                            elif battle_ui_mode in ("mage_fire", "mage_ice", "mage_arcane"):
                                 battle_ui_mode = "skills"
+                                battle_selected_command = 0
                             else:
                                 battle_ui_mode = "commands"
-                            battle_selected_command = 0
+                                battle_selected_command = 0
                         elif event.key in (pygame.K_LEFT, pygame.K_UP, pygame.K_RIGHT, pygame.K_DOWN):
                             maximum = max(0, len(battle_menu_labels()) - 1)
                             if event.key in (pygame.K_LEFT, pygame.K_UP):
@@ -8323,43 +8504,19 @@ def main():
                         clicked_index = None
                         # EVT005_DIRECT_TARGET_SELECTION_V1
                         if battle_ui_mode == "target":
-                            enemy_slots = ((690, 390), (845, 390))
                             living_enemy_ids = battle_engine.living("enemy")
-                            enemy_hitboxes = []
-                            for enemy_index, enemy_id in enumerate(("goblin_1", "goblin_2")):
-                                if enemy_id not in living_enemy_ids:
-                                    continue
-                                # The same target can be selected from its sprite OR its HP panel.
-                                sprite_rect = goblin_base_image.get_rect(midbottom=enemy_slots[enemy_index]).inflate(12, 12)
-                                hp_bar_rect = (
-                                    pygame.Rect(568, 14, 184, 48)
-                                    if enemy_index == 0
-                                    else pygame.Rect(760, 14, 188, 48)
-                                ).inflate(5, 5)
-                                enemy_hitboxes.extend(((enemy_id, sprite_rect), (enemy_id, hp_bar_rect)))
+                            enemy_hitboxes = _evt005_enemy_target_hitboxes(
+                                living_enemy_ids, goblin_base_image
+                            )
                             clicked_target_id = _evt005_hit_test_actor(event.pos, enemy_hitboxes)
                             if clicked_target_id is not None:
                                 clicked_index = living_enemy_ids.index(clicked_target_id)
                         elif battle_ui_mode == "ally_target":
                             living_ally_ids = battle_engine.living("ally")
-                            ally_hitboxes = []
-                            # Party HUD rows are direct, generous click targets.
-                            party_rows = {
-                                "player": pygame.Rect(12, 16, 330, 30),
-                                "dinara": pygame.Rect(12, 51, 330, 30),
-                            }
-                            for ally_id in living_ally_ids:
-                                row_rect = party_rows.get(ally_id)
-                                if row_rect is not None:
-                                    ally_hitboxes.append((ally_id, row_rect))
-                            # Character sprites themselves are also clickable.
                             player_image_for_hitbox = kitchen_class_images[selected_class]
-                            if "player" in living_ally_ids and player_image_for_hitbox is not None:
-                                player_rect = player_image_for_hitbox.get_rect(midbottom=(190, 390)).inflate(16, 14)
-                                ally_hitboxes.append(("player", player_rect))
-                            if "dinara" in living_ally_ids and kitchen_dinara_image is not None:
-                                dinara_rect = kitchen_dinara_image.get_rect(midbottom=(375, 390)).inflate(16, 14)
-                                ally_hitboxes.append(("dinara", dinara_rect))
+                            ally_hitboxes = _evt005_ally_target_hitboxes(
+                                living_ally_ids, player_image_for_hitbox, kitchen_dinara_image
+                            )
                             clicked_ally_id = _evt005_hit_test_actor(event.pos, ally_hitboxes)
                             if clicked_ally_id is not None:
                                 clicked_index = living_ally_ids.index(clicked_ally_id)
@@ -9329,23 +9486,11 @@ def main():
                 enemy_slots = ((690, 390), (845, 390))
                 # Hover and click use the same enlarged sprite + HP-panel hitboxes for both party turns.
                 mouse_pos = pygame.mouse.get_pos()
-                enemy_hitboxes = []
-                for enemy_index, enemy_id in enumerate(("goblin_1", "goblin_2")):
-                    if not battle_engine.actors[enemy_id]["alive"]:
-                        continue
-                    sprite_rect = goblin_base_image.get_rect(midbottom=enemy_slots[enemy_index]).inflate(12, 12)
-                    hp_bar_rect = (
-                        pygame.Rect(568, 14, 184, 48)
-                        if enemy_index == 0
-                        else pygame.Rect(760, 14, 188, 48)
-                    ).inflate(5, 5)
-                    for hit_rect in (sprite_rect, hp_bar_rect):
-                        enemy_hitboxes.append((
-                            enemy_id,
-                            (hit_rect.left, hit_rect.top, hit_rect.right, hit_rect.bottom),
-                        ))
+                enemy_hitboxes = _evt005_enemy_target_hitboxes(
+                    battle_engine.living("enemy"), goblin_base_image
+                )
                 hovered_target_id = (
-                    _evt005_hit_test_enemy(mouse_pos, enemy_hitboxes)
+                    _evt005_hit_test_actor(mouse_pos, enemy_hitboxes)
                     if battle_engine.current_actor_id in ("player", "dinara")
                     else None
                 )
