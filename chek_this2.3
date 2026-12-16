@@ -3281,6 +3281,136 @@ def _evt005_hp_feedback_kind(previous_hp, current_hp):
     return None
 
 
+
+def _evt005_ux313_damage_popup_data(action_event, target_id, hp_delta):
+    """Return (displayed damage, critical) without changing combat state."""
+    try:
+        amount = max(1, int(hp_delta))
+    except (TypeError, ValueError, OverflowError):
+        amount = 1
+    critical = False
+    if not isinstance(action_event, dict):
+        return amount, critical
+
+    if action_event.get("target") == target_id:
+        try:
+            event_amount = int(action_event.get("damage", 0) or 0)
+        except (TypeError, ValueError, OverflowError):
+            event_amount = 0
+        if event_amount > 0:
+            amount = event_amount
+        critical = bool(action_event.get("critical", False))
+        return amount, critical
+
+    hits = action_event.get("hits", ())
+    if isinstance(hits, (list, tuple)):
+        for hit in hits:
+            if not isinstance(hit, dict) or hit.get("target") != target_id:
+                continue
+            try:
+                event_amount = int(hit.get("damage", 0) or 0)
+            except (TypeError, ValueError, OverflowError):
+                event_amount = 0
+            if event_amount > 0:
+                amount = event_amount
+            critical = bool(hit.get("critical", False))
+            return amount, critical
+
+    if action_event.get("counterattack_target") == target_id:
+        try:
+            event_amount = int(action_event.get("counterattack_damage", 0) or 0)
+        except (TypeError, ValueError, OverflowError):
+            event_amount = 0
+        if event_amount > 0:
+            amount = event_amount
+        critical = bool(action_event.get("counterattack_critical", False))
+    return amount, critical
+
+
+def _evt005_ux314_effect_popup_specs(action_event):
+    """Build short visual-only labels for status applications and combat bonuses."""
+    if not isinstance(action_event, dict):
+        return []
+    specs = []
+    seen = set()
+    valid_actors = {"player", "dinara", "goblin_1", "goblin_2"}
+
+    def add(actor_id, label, tone="debuff"):
+        if actor_id not in valid_actors or not label:
+            return
+        token = (actor_id, label)
+        if token not in seen:
+            seen.add(token)
+            specs.append((actor_id, label, tone))
+
+    target = action_event.get("target")
+    actor = action_event.get("actor")
+    kind = action_event.get("kind")
+
+    if action_event.get("dodged"):
+        add(target, "УКЛОНЕНИЕ", "neutral")
+    if action_event.get("stunned"):
+        add(target, "ОГЛУШЁН", "debuff")
+    if action_event.get("poison"):
+        add(target, "ОТРАВЛЁН", "debuff")
+    if action_event.get("bleed"):
+        add(target, "КРОВОТЕЧЕНИЕ", "debuff")
+    if action_event.get("burn"):
+        add(target, "ГОРЕНИЕ", "debuff")
+
+    reaction = action_event.get("reaction")
+    if reaction == "blocked":
+        add(target, "БЛОК", "buff")
+    elif reaction == "perfect":
+        add(target, "ИДЕАЛЬНЫЙ БЛОК", "buff")
+    try:
+        counter_damage = int(action_event.get("counterattack_damage", 0) or 0)
+    except (TypeError, ValueError, OverflowError):
+        counter_damage = 0
+    if counter_damage > 0:
+        add(action_event.get("counterattack_target"), "КОНТРАТАКА", "buff")
+
+    if kind == "faith_shield":
+        add(actor, "ЩИТ ВЕРЫ", "buff")
+    elif kind in ("block", "defend"):
+        add(actor, "ЗАЩИТА", "buff")
+    elif kind == "berserk":
+        add(actor, "БЕРСЕРК", "buff")
+    elif kind == "stealth":
+        add(actor, "СКРЫТНОСТЬ", "buff")
+    elif kind == "wrath_of_light":
+        targets = action_event.get("targets", ())
+        if isinstance(targets, (list, tuple, set)):
+            for target_id in targets:
+                add(target_id, "ПРОВОКАЦИЯ", "neutral")
+    elif kind == "inspire":
+        add(action_event.get("target"), "ВООДУШЕВЛЕНИЕ", "buff")
+    elif kind == "net":
+        targets = action_event.get("targets", ())
+        if isinstance(targets, (list, tuple, set)):
+            for target_id in targets:
+                add(target_id, "СЕТЬ", "debuff")
+    elif kind == "mage_spell":
+        if "physical_guard" in action_event or "magic_guard" in action_event:
+            add(actor, "ЛЕДЯНАЯ БРОНЯ", "buff")
+
+    hits = action_event.get("hits", ())
+    if isinstance(hits, (list, tuple)):
+        for hit in hits:
+            if not isinstance(hit, dict):
+                continue
+            hit_target = hit.get("target")
+            if hit.get("poison"):
+                add(hit_target, "ОТРАВЛЁН", "debuff")
+            if hit.get("burn"):
+                add(hit_target, "ГОРЕНИЕ", "debuff")
+            if hit.get("stunned"):
+                add(hit_target, "ЗАМОРОЖЕН", "debuff")
+            if hit.get("delay"):
+                add(hit_target, "ЗАДЕРЖКА ХОДА", "debuff")
+
+    return specs
+
 def _evt005_split_status_entries(entries, max_visible):
     # Split visible status icons from effects summarized by the overflow badge.
     rows = list(entries or [])
@@ -3870,6 +4000,11 @@ def main():
     # V2.6: frame-to-frame HP snapshots and short-lived bar feedback.
     battle_hud_hp_snapshots = {}
     battle_hud_hp_feedback = {}
+    # EVT005_HUD_UX_V3_1_3_DAMAGE_NUMBERS: presentation-only floating feedback.
+    battle_hud_damage_popups = []
+    battle_hud_damage_event_state = {"event_ref": None}
+    # EVT005_HUD_UX_V3_1_4_EFFECT_NOTICES: presentation-only status/buff callouts.
+    battle_hud_effect_popups = []
     battle_goblin_bark = {"actor_id": None, "text": "", "timer": 0.0}
     battle_ui_mode = "commands"
     battle_return_ui_mode = "commands"
@@ -4357,6 +4492,9 @@ def main():
         battle_hud_transition.update({"actor_id": None, "timer": 0.0})
         battle_hud_hp_snapshots.clear()
         battle_hud_hp_feedback.clear()
+        battle_hud_damage_popups.clear()
+        battle_hud_damage_event_state["event_ref"] = battle_engine.last_action_event
+        battle_hud_effect_popups.clear()
         battle_goblin_bark.update({"actor_id": None, "text": "", "timer": 0.0})
         battle_ui_mode = "commands"
         battle_return_ui_mode = "commands"
@@ -5061,6 +5199,16 @@ def main():
         )
         battle_return_ui_mode = previous_mode
         battle_return_selected_command = previous_index
+        # EVT005_HUD_UX_V3_1_2_TRANSITIONS: retain visual-only wheel positions for collapse.
+        _evt005_ux32_rects = battle_menu_rects()
+        _evt005_ux32_actor = battle_engine.current_actor_id if battle_engine else "player"
+        _evt005_ux32_center = _evt005_radial_menu_center(WIDTH, HEIGHT, _evt005_ux32_actor)
+        setattr(draw_battle_hud, "_evt005_ux32_transition", {
+            "kind": "to_target", "target_mode": target_mode,
+            "started_at": pygame.time.get_ticks(),
+            "origin": _evt005_ux32_center,
+            "nodes": [tuple(rect.center) for rect in _evt005_ux32_rects],
+        })
         battle_ui_mode = target_mode
         battle_selected_command = 0
         return True
@@ -5071,6 +5219,15 @@ def main():
             battle_return_ui_mode, battle_return_selected_command
         )
         labels = battle_menu_labels(mode)
+        # Keep the target prompt as a short visual overlay while the radial menu reopens.
+        if battle_ui_mode in ("target", "ally_target"):
+            _evt005_ux32_back_rect = battle_menu_rects()[-1]
+            setattr(draw_battle_hud, "_evt005_ux32_transition", {
+                "kind": "to_menu", "target_mode": battle_ui_mode,
+                "started_at": pygame.time.get_ticks(),
+                "back_rect": (_evt005_ux32_back_rect.x, _evt005_ux32_back_rect.y,
+                              _evt005_ux32_back_rect.width, _evt005_ux32_back_rect.height),
+            })
         battle_ui_mode = mode
         battle_selected_command = min(index, max(0, len(labels) - 1))
         battle_pending_action = None
@@ -5289,6 +5446,32 @@ def main():
         # EVT005_HUD_FINISHING_V2
         if battle_engine is None:
             return
+        # EVT005_HUD_UX_V3_1_1_RADIAL_STATE
+        _evt005_ux31_state = getattr(draw_battle_hud, "_evt005_ux31_radial_state", None)
+        if _evt005_ux31_state is None:
+            _evt005_ux31_state = {"visible": False, "token": None, "started_at": 0, "hover_scales": {}, "last_frame_ms": 0}
+            setattr(draw_battle_hud, "_evt005_ux31_radial_state", _evt005_ux31_state)
+        _evt005_ux31_modes = ("commands", "skills", "mage_fire", "mage_ice", "mage_arcane", "items")
+        _evt005_ux31_visible = (
+            battle_engine.current_actor_id in ("player", "dinara")
+            and battle_engine.result is None
+            and not battle_attack_timing["active"]
+            and not battle_reaction_timing["active"]
+            and battle_ui_mode in _evt005_ux31_modes
+        )
+        if not _evt005_ux31_visible:
+            _evt005_ux31_state["visible"] = False
+        _evt005_ux32_actor_now = battle_engine.current_actor_id
+        _evt005_ux32_handoff = getattr(draw_battle_hud, "_evt005_ux32_handoff", None)
+        if _evt005_ux32_handoff is None:
+            setattr(draw_battle_hud, "_evt005_ux32_handoff", {
+                "actor_id": _evt005_ux32_actor_now, "started_at": 0
+            })
+        elif _evt005_ux32_handoff.get("actor_id") != _evt005_ux32_actor_now:
+            setattr(draw_battle_hud, "_evt005_ux32_handoff", {
+                "actor_id": _evt005_ux32_actor_now,
+                "started_at": pygame.time.get_ticks(),
+            })
         tutorial_mode = battle_ui_mode if battle_ui_mode in ("commands", "target", "ally_target") else None
         if tutorial_mode is not None and tutorial_mode not in battle_tutorial_hint_seen:
             battle_tutorial_hint_seen.add(tutorial_mode)
@@ -5721,10 +5904,12 @@ def main():
                     last_line = last_line[:-1]
                 message_lines[-1] = last_line.rstrip(" .,;:") + "…"
             line_height = small_font.get_linesize()
-            text_y = toast_rect.centery - (len(message_lines) * line_height) // 2
+            # EVT005_HUD_UX_V3_1_4_2_TOAST_LOCAL_VERTICAL_CENTER
+            text_y = toast_rect.height // 2 - (len(message_lines) * line_height) // 2
             for message_line in message_lines:
                 message_surface = small_font.render(message_line, True, GOLD)
-                toast_layer.blit(message_surface, message_surface.get_rect(center=(toast_rect.centerx, text_y + line_height // 2)))
+                # EVT005_HUD_UX_V3_1_4_1_TOAST_LOCAL_COORDINATES
+                toast_layer.blit(message_surface, message_surface.get_rect(center=(toast_rect.width // 2, text_y + line_height // 2)))
                 text_y += line_height
             toast_alpha = min(255, max(0, int(255 * min(1.0, battle_message_timer / 0.24))))
             toast_layer.set_alpha(toast_alpha)
@@ -5745,10 +5930,58 @@ def main():
                 max(0, battle_selected_command), max(0, len(labels) - 1)
             )
             center = _evt005_radial_menu_center(WIDTH, HEIGHT, current)
+            # UX V3.1.2: a brief handoff ripple accompanies the next allied actor's menu.
+            _evt005_ux32_handoff = getattr(draw_battle_hud, "_evt005_ux32_handoff", None)
+            if (_evt005_ux32_handoff and _evt005_ux32_handoff.get("actor_id") == current
+                    and _evt005_ux32_handoff.get("started_at", 0) > 0):
+                _evt005_ux32_handoff_elapsed = max(0.0, (pygame.time.get_ticks() - _evt005_ux32_handoff["started_at"]) / 1000.0)
+                if _evt005_ux32_handoff_elapsed < 0.34:
+                    _evt005_ux32_handoff_progress = min(1.0, _evt005_ux32_handoff_elapsed / 0.34)
+                    _evt005_ux32_handoff_eased = 1.0 - (1.0 - _evt005_ux32_handoff_progress) ** 2
+                    _evt005_ux32_ripple = pygame.Surface((88, 88), pygame.SRCALPHA)
+                    _evt005_ux32_ripple_center = (44, 44)
+                    _evt005_ux32_ripple_radius = round(10 + 29 * _evt005_ux32_handoff_eased)
+                    _evt005_ux32_ripple_alpha = max(0, int(150 * (1.0 - _evt005_ux32_handoff_progress)))
+                    pygame.draw.circle(_evt005_ux32_ripple, (255, 211, 137, _evt005_ux32_ripple_alpha), _evt005_ux32_ripple_center, _evt005_ux32_ripple_radius, 2)
+                    surface.blit(_evt005_ux32_ripple, (center[0] - 44, center[1] - 44))
+            _evt005_ux31_token = (current, battle_ui_mode)
+            _evt005_ux31_now = pygame.time.get_ticks()
+            if (not _evt005_ux31_state["visible"]
+                    or _evt005_ux31_state["token"] != _evt005_ux31_token):
+                _evt005_ux31_state["token"] = _evt005_ux31_token
+                _evt005_ux31_state["started_at"] = _evt005_ux31_now
+                _evt005_ux31_state["hover_scales"].clear()
+            _evt005_ux31_state["visible"] = True
+            _evt005_ux31_elapsed = max(
+                0.0, (_evt005_ux31_now - _evt005_ux31_state["started_at"]) / 1000.0
+            )
+            _evt005_ux31_delta = min(0.05, max(0.0, (_evt005_ux31_now - _evt005_ux31_state["last_frame_ms"]) / 1000.0)) if _evt005_ux31_state["last_frame_ms"] else 0.0
+            _evt005_ux31_state["last_frame_ms"] = _evt005_ux31_now
             # The active character is the visual centre of the wheel, as in the reference.
             # Only the individual action nodes are drawn; no detached centre button or orbit ring.
 
             for i, (label, rect) in enumerate(zip(labels, rects)):
+                # Staggered reveal: each node travels from the actor-centred origin.
+                _evt005_ux31_raw = (_evt005_ux31_elapsed - i * 0.055) / 0.20
+                if _evt005_ux31_raw <= 0.0:
+                    continue
+                _evt005_ux31_progress = min(1.0, _evt005_ux31_raw)
+                _evt005_ux31_eased = 1.0 - (1.0 - _evt005_ux31_progress) ** 3
+                _evt005_ux31_hover_target = 1.13 if hover_index == i else 1.0
+                _evt005_ux31_hover_current = _evt005_ux31_state["hover_scales"].get(i, 1.0)
+                _evt005_ux31_hover_current += (_evt005_ux31_hover_target - _evt005_ux31_hover_current) * min(1.0, _evt005_ux31_delta / 0.085)
+                _evt005_ux31_state["hover_scales"][i] = _evt005_ux31_hover_current
+                _evt005_ux31_scale = min(1.18, (0.30 + 0.70 * _evt005_ux31_eased) * _evt005_ux31_hover_current)
+                _evt005_ux31_base_rect = rect
+                _evt005_ux31_draw_rect = _evt005_ux31_base_rect.copy()
+                _evt005_ux31_draw_rect.width = max(16, round(_evt005_ux31_base_rect.width * _evt005_ux31_scale))
+                _evt005_ux31_draw_rect.height = max(16, round(_evt005_ux31_base_rect.height * _evt005_ux31_scale))
+                _evt005_ux31_draw_rect.center = (
+                    round(center[0] + (_evt005_ux31_base_rect.centerx - center[0]) * _evt005_ux31_eased),
+                    round(center[1] + (_evt005_ux31_base_rect.centery - center[1]) * _evt005_ux31_eased),
+                )
+                rect = _evt005_ux31_draw_rect
+                icon_draw_size = max(8, round(32 * min(1.18, _evt005_ux31_scale)))
                 selected = i == selected_index
                 cooldown_key = battle_menu_cooldown_key(label)
                 cooling = bool(
@@ -5790,12 +6023,12 @@ def main():
                 if icon_cell is not None:
                     icon_column, icon_row = icon_cell
                     icon_source = visual_assets["skill_icons"][icon_row][icon_column]
-                    menu_icon = fit_image(icon_source, 32, 32).copy()
+                    menu_icon = fit_image(icon_source, icon_draw_size, icon_draw_size).copy()
                     if disabled:
                         menu_icon.set_alpha(105)
                     surface.blit(menu_icon, menu_icon.get_rect(center=(rect.centerx, rect.centery - 2)))
                 elif custom_icon is not None:
-                    menu_icon = fit_image(custom_icon, 32, 32).copy()
+                    menu_icon = fit_image(custom_icon, icon_draw_size, icon_draw_size).copy()
                     if disabled:
                         menu_icon.set_alpha(105)
                     surface.blit(menu_icon, menu_icon.get_rect(center=(rect.centerx, rect.centery - 2)))
@@ -5855,31 +6088,98 @@ def main():
                     meta_x = max(info_rect.x + 390, info_rect.right - meta_surface.get_width() - 10)
                     surface.blit(meta_surface, (meta_x, info_rect.y + 5))
 
-        # EVT005_HUD_REFERENCE_POLISH_V2_1
-        # Targets are chosen on the battlefield; the shared strip contains only guidance and Back.
-        if battle_ui_mode in ("target", "ally_target"):
-            target_mode = battle_ui_mode == "target"
-            prompt = "ВЫБЕРИТЕ ПРОТИВНИКА" if target_mode else "ВЫБЕРИТЕ СОЮЗНИКА"
+        # EVT005_HUD_UX_V3_1_2_TRANSITIONS
+        # Target prompt fades/slides in while the previous radial nodes contract to the actor.
+        _evt005_ux32_transition = getattr(draw_battle_hud, "_evt005_ux32_transition", None)
+        _evt005_ux32_now = pygame.time.get_ticks()
+        _evt005_ux32_to_target = (
+            battle_ui_mode in ("target", "ally_target")
+            and _evt005_ux32_transition is not None
+            and _evt005_ux32_transition.get("kind") == "to_target"
+            and _evt005_ux32_transition.get("target_mode") == battle_ui_mode
+        )
+        _evt005_ux32_to_menu = (
+            battle_ui_mode not in ("target", "ally_target")
+            and _evt005_ux32_transition is not None
+            and _evt005_ux32_transition.get("kind") == "to_menu"
+        )
+        if _evt005_ux32_to_target or _evt005_ux32_to_menu or battle_ui_mode in ("target", "ally_target"):
+            _evt005_ux32_target_mode = (
+                battle_ui_mode == "target" if not _evt005_ux32_to_menu
+                else _evt005_ux32_transition.get("target_mode") == "target"
+            )
+            _evt005_ux32_elapsed = (
+                max(0.0, (_evt005_ux32_now - _evt005_ux32_transition.get("started_at", _evt005_ux32_now)) / 1000.0)
+                if (_evt005_ux32_to_target or _evt005_ux32_to_menu) else 1.0
+            )
+            _evt005_ux32_progress = min(1.0, _evt005_ux32_elapsed / 0.22)
+            _evt005_ux32_eased = 1.0 - (1.0 - _evt005_ux32_progress) ** 3
+            _evt005_ux32_prompt_alpha = (
+                int(255 * _evt005_ux32_eased) if not _evt005_ux32_to_menu
+                else int(255 * (1.0 - _evt005_ux32_eased))
+            )
+            _evt005_ux32_prompt_offset = (
+                round(10 * (1.0 - _evt005_ux32_eased)) if not _evt005_ux32_to_menu
+                else -round(5 * _evt005_ux32_eased)
+            )
+            prompt = "ВЫБЕРИТЕ ПРОТИВНИКА" if _evt005_ux32_target_mode else "ВЫБЕРИТЕ СОЮЗНИКА"
             prompt_hint = (
                 "ЛКМ: противник / HP · ENTER: выбрать · BACKSPACE: назад"
-                if target_mode else "ЛКМ: портрет / персонаж · ENTER: выбрать · BACKSPACE: назад"
+                if _evt005_ux32_target_mode else "ЛКМ: портрет / персонаж · ENTER: выбрать · BACKSPACE: назад"
             )
             prompt_rect = pygame.Rect(18, HEIGHT - 54, WIDTH - 36, 38)
-            draw_hud_panel(prompt_rect, (198, 155, 74), radius=4)
+            prompt_layer = pygame.Surface(prompt_rect.size, pygame.SRCALPHA)
+            prompt_local_rect = prompt_layer.get_rect()
+            pygame.draw.rect(prompt_layer, (9, 13, 20, 220), prompt_local_rect, border_radius=4)
+            pygame.draw.rect(prompt_layer, (87, 96, 111, 205), prompt_local_rect, 1, border_radius=4)
+            pygame.draw.line(prompt_layer, (155, 165, 180, 75), (4, 1), (prompt_local_rect.width - 4, 1), 1)
+            pygame.draw.rect(prompt_layer, (198, 155, 74), pygame.Rect(1, 7, 3, max(8, prompt_local_rect.height - 14)), border_radius=2)
             prompt_text = tooltip_font.render(prompt, True, GOLD)
             hint_text = small_font.render(prompt_hint, True, TEXT_COLOR)
-            surface.blit(prompt_text, (prompt_rect.x + 12, prompt_rect.y + 4))
-            surface.blit(hint_text, (prompt_rect.x + 205, prompt_rect.y + 7))
-            back_rect = battle_menu_rects()[-1]
-            back_hovered = back_rect.collidepoint(pygame.mouse.get_pos())
-            back_selected = battle_selected_command == len(battle_menu_labels()) - 1
-            pygame.draw.rect(surface, (26, 31, 43), back_rect, border_radius=5)
+            prompt_layer.blit(prompt_text, (12, 4))
+            prompt_layer.blit(hint_text, (205, 7))
+            prompt_layer.set_alpha(_evt005_ux32_prompt_alpha)
+            surface.blit(prompt_layer, (prompt_rect.x, prompt_rect.y + _evt005_ux32_prompt_offset))
+
+            # The original Rect remains the input target. Only its visual layer is animated.
+            if _evt005_ux32_to_menu:
+                back_rect = pygame.Rect(_evt005_ux32_transition.get("back_rect", (WIDTH - 108, HEIGHT - 52, 90, 34)))
+            else:
+                back_rect = battle_menu_rects()[-1]
+            back_hovered = (
+                not _evt005_ux32_to_menu and back_rect.collidepoint(pygame.mouse.get_pos())
+            )
+            back_selected = (
+                not _evt005_ux32_to_menu
+                and battle_selected_command == len(battle_menu_labels()) - 1
+            )
+            back_layer = pygame.Surface(back_rect.size, pygame.SRCALPHA)
+            back_local_rect = back_layer.get_rect()
+            pygame.draw.rect(back_layer, (26, 31, 43), back_local_rect, border_radius=5)
             pygame.draw.rect(
-                surface, GOLD if back_hovered or back_selected else PANEL_INNER_BORDER,
-                back_rect, 2 if back_hovered or back_selected else 1, border_radius=5,
+                back_layer, GOLD if back_hovered or back_selected else PANEL_INNER_BORDER,
+                back_local_rect, 2 if back_hovered or back_selected else 1, border_radius=5,
             )
             back_text = small_font.render("Назад", True, TEXT_COLOR)
-            surface.blit(back_text, back_text.get_rect(center=back_rect.center))
+            back_layer.blit(back_text, back_text.get_rect(center=back_local_rect.center))
+            back_layer.set_alpha(_evt005_ux32_prompt_alpha)
+            surface.blit(back_layer, back_rect.topleft)
+
+            # Short golden traces visually fold the former radial nodes into the actor origin.
+            if _evt005_ux32_to_target and _evt005_ux32_transition.get("nodes"):
+                _evt005_ux32_collapse = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+                _evt005_ux32_origin = _evt005_ux32_transition.get("origin", (WIDTH // 2, HEIGHT // 2))
+                for _evt005_ux32_node in _evt005_ux32_transition["nodes"]:
+                    _evt005_ux32_x = round(_evt005_ux32_node[0] + (_evt005_ux32_origin[0] - _evt005_ux32_node[0]) * _evt005_ux32_eased)
+                    _evt005_ux32_y = round(_evt005_ux32_node[1] + (_evt005_ux32_origin[1] - _evt005_ux32_node[1]) * _evt005_ux32_eased)
+                    _evt005_ux32_radius = max(1, round(6 * (1.0 - _evt005_ux32_eased)))
+                    _evt005_ux32_alpha = max(0, int(175 * (1.0 - _evt005_ux32_progress)))
+                    pygame.draw.circle(_evt005_ux32_collapse, (255, 211, 137, _evt005_ux32_alpha), (_evt005_ux32_x, _evt005_ux32_y), _evt005_ux32_radius)
+                    pygame.draw.circle(_evt005_ux32_collapse, (255, 232, 186, _evt005_ux32_alpha // 2), (_evt005_ux32_x, _evt005_ux32_y), _evt005_ux32_radius + 3, 1)
+                surface.blit(_evt005_ux32_collapse, (0, 0))
+
+            if (_evt005_ux32_to_target or _evt005_ux32_to_menu) and _evt005_ux32_progress >= 1.0:
+                setattr(draw_battle_hud, "_evt005_ux32_transition", None)
 
         if battle_attack_timing["active"] or battle_reaction_timing["active"]:
             challenge = battle_attack_timing if battle_attack_timing["active"] else battle_reaction_timing
@@ -8006,6 +8306,22 @@ def main():
                 remaining_hint_time = battle_tutorial_hint_timers[hint_mode]
                 if remaining_hint_time > 0.0:
                     battle_tutorial_hint_timers[hint_mode] = max(0.0, remaining_hint_time - dt)
+            for _evt005_ux313_popup in tuple(battle_hud_damage_popups):
+                _evt005_ux313_popup["timer"] = max(
+                    0.0, float(_evt005_ux313_popup.get("timer", 0.0)) - dt
+                )
+            for _evt005_ux314_popup in tuple(battle_hud_effect_popups):
+                _evt005_ux314_popup["timer"] = max(
+                    0.0, float(_evt005_ux314_popup.get("timer", 0.0)) - dt
+                )
+            battle_hud_effect_popups[:] = [
+                _evt005_ux314_popup for _evt005_ux314_popup in battle_hud_effect_popups
+                if _evt005_ux314_popup["timer"] > 0.0
+            ]
+            battle_hud_damage_popups[:] = [
+                _evt005_ux313_popup for _evt005_ux313_popup in battle_hud_damage_popups
+                if _evt005_ux313_popup["timer"] > 0.0
+            ]
             if battle_goblin_bark["timer"] > 0.0:
                 battle_goblin_bark["timer"] = max(0.0, battle_goblin_bark["timer"] - dt)
                 if battle_goblin_bark["timer"] <= 0.0:
@@ -8017,6 +8333,32 @@ def main():
                 if feedback_state["timer"] <= 0.0:
                     battle_hud_hp_feedback.pop(feedback_actor_id, None)
             if battle_engine is not None:
+                _evt005_ux313_current_event = battle_engine.last_action_event
+                _evt005_ux313_event_is_new = (
+                    _evt005_ux313_current_event is not battle_hud_damage_event_state.get("event_ref")
+                )
+                if _evt005_ux313_event_is_new:
+                    battle_hud_damage_event_state["event_ref"] = _evt005_ux313_current_event
+                    _evt005_ux313_new_damage_event = (
+                        _evt005_ux313_current_event
+                        if isinstance(_evt005_ux313_current_event, dict) else None
+                    )
+                else:
+                    _evt005_ux313_new_damage_event = None
+                if _evt005_ux313_new_damage_event is not None:
+                    for _evt005_ux314_actor, _evt005_ux314_label, _evt005_ux314_tone in _evt005_ux314_effect_popup_specs(_evt005_ux313_new_damage_event):
+                        _evt005_ux314_stack = sum(
+                            1 for _evt005_ux314_existing in battle_hud_effect_popups
+                            if _evt005_ux314_existing.get("actor_id") == _evt005_ux314_actor
+                        )
+                        battle_hud_effect_popups.append({
+                            "actor_id": _evt005_ux314_actor,
+                            "text": _evt005_ux314_label,
+                            "tone": _evt005_ux314_tone,
+                            "lane": -1 if _evt005_ux314_stack % 2 == 0 else 1,
+                            "stack": _evt005_ux314_stack // 2,
+                            "timer": 1.08, "duration": 1.08,
+                        })
                 for feedback_actor_id in ("player", "dinara", "goblin_1", "goblin_2"):
                     feedback_actor = battle_engine.actors.get(feedback_actor_id)
                     if feedback_actor is None:
@@ -8030,6 +8372,22 @@ def main():
                     )
                     if feedback_kind is not None:
                         previous_hp = max(0, min(max_hp, int(previous_hp)))
+                        if feedback_kind == "damage":
+                            _evt005_ux313_hp_delta = max(1, previous_hp - current_hp)
+                            _evt005_ux313_amount, _evt005_ux313_critical = _evt005_ux313_damage_popup_data(
+                                _evt005_ux313_new_damage_event, feedback_actor_id, _evt005_ux313_hp_delta
+                            )
+                            _evt005_ux313_lane = sum(
+                                1 for _evt005_ux313_existing in battle_hud_damage_popups
+                                if _evt005_ux313_existing.get("actor_id") == feedback_actor_id
+                            ) % 3 - 1
+                            battle_hud_damage_popups.append({
+                                "actor_id": feedback_actor_id,
+                                "amount": _evt005_ux313_amount,
+                                "critical": _evt005_ux313_critical,
+                                "lane": _evt005_ux313_lane,
+                                "timer": 0.96, "duration": 0.96,
+                            })
                         battle_hud_hp_feedback[feedback_actor_id] = {
                             "before_ratio": previous_hp / max_hp,
                             "after_ratio": current_hp / max_hp,
@@ -9546,7 +9904,147 @@ def main():
                         "goblin_2": enemy_slots[1],
                     },
                 )
+                # Floating damage values are visual-only and use observed HP changes.
+                _evt005_ux313_actor_layout = {
+                    "player": (player_battle_image, (190, 390)),
+                    "dinara": (kitchen_dinara_image, (375, 390)),
+                    "goblin_1": (goblin_base_image, enemy_slots[0]),
+                    "goblin_2": (goblin_base_image, enemy_slots[1]),
+                }
+                for _evt005_ux313_popup in tuple(battle_hud_damage_popups):
+                    _evt005_ux313_layout = _evt005_ux313_actor_layout.get(
+                        _evt005_ux313_popup.get("actor_id")
+                    )
+                    if _evt005_ux313_layout is None:
+                        continue
+                    _evt005_ux313_actor_image, _evt005_ux313_foot = _evt005_ux313_layout
+                    if _evt005_ux313_actor_image is None:
+                        continue
+                    _evt005_ux313_duration = max(0.05, float(_evt005_ux313_popup.get("duration", 0.96)))
+                    _evt005_ux313_progress = min(1.0, max(0.0,
+                        1.0 - float(_evt005_ux313_popup.get("timer", 0.0)) / _evt005_ux313_duration
+                    ))
+                    _evt005_ux313_eased = 1.0 - (1.0 - _evt005_ux313_progress) ** 3
+                    _evt005_ux313_fade = min(1.0, max(0.0,
+                        (1.0 - _evt005_ux313_progress) / 0.38
+                    ))
+                    _evt005_ux313_alpha = int(255 * _evt005_ux313_fade)
+                    _evt005_ux313_critical = bool(_evt005_ux313_popup.get("critical", False))
+                    _evt005_ux313_actor_rect = _evt005_ux313_actor_image.get_rect(
+                        midbottom=(round(_evt005_ux313_foot[0]), round(_evt005_ux313_foot[1]))
+                    )
+                    _evt005_ux313_scale = (1.24 if _evt005_ux313_critical else 1.12) - 0.12 * _evt005_ux313_progress
+                    _evt005_ux313_number_font = title_font if _evt005_ux313_critical else message_font
+                    _evt005_ux313_number_color = (255, 190, 95) if _evt005_ux313_critical else (255, 239, 220)
+                    _evt005_ux313_number = _evt005_ux313_number_font.render(
+                        f"-{int(_evt005_ux313_popup.get('amount', 0))}", True, _evt005_ux313_number_color
+                    )
+                    _evt005_ux313_number_size = (
+                        max(1, round(_evt005_ux313_number.get_width() * _evt005_ux313_scale)),
+                        max(1, round(_evt005_ux313_number.get_height() * _evt005_ux313_scale)),
+                    )
+                    _evt005_ux313_number = pygame.transform.smoothscale(
+                        _evt005_ux313_number, _evt005_ux313_number_size
+                    )
+                    _evt005_ux313_number_shadow = message_font.render(
+                        f"-{int(_evt005_ux313_popup.get('amount', 0))}", True, (13, 15, 22)
+                    )
+                    _evt005_ux313_number_shadow = pygame.transform.smoothscale(
+                        _evt005_ux313_number_shadow, _evt005_ux313_number_size
+                    )
+                    _evt005_ux313_number.set_alpha(_evt005_ux313_alpha)
+                    _evt005_ux313_number_shadow.set_alpha(_evt005_ux313_alpha)
+                    _evt005_ux313_lane_offset = int(_evt005_ux313_popup.get("lane", 0)) * 18
+                    _evt005_ux313_x = round(_evt005_ux313_actor_rect.centerx + _evt005_ux313_lane_offset)
+                    _evt005_ux313_y = round(
+                        _evt005_ux313_actor_rect.top + 30 - 62 * _evt005_ux313_eased
+                    )
+                    _evt005_ux313_number_rect = _evt005_ux313_number.get_rect(
+                        center=(_evt005_ux313_x, _evt005_ux313_y)
+                    )
+                    frame.blit(_evt005_ux313_number_shadow,
+                               (_evt005_ux313_number_rect.x + 2, _evt005_ux313_number_rect.y + 3))
+                    frame.blit(_evt005_ux313_number, _evt005_ux313_number_rect)
+                    if _evt005_ux313_critical:
+                        _evt005_ux313_tag = small_font.render("КРИТ!", True, (255, 224, 164))
+                        _evt005_ux313_tag.set_alpha(_evt005_ux313_alpha)
+                        _evt005_ux313_tag_rect = _evt005_ux313_tag.get_rect(
+                            center=(_evt005_ux313_x, _evt005_ux313_number_rect.top - 7)
+                        )
+                        frame.blit(_evt005_ux313_tag, _evt005_ux313_tag_rect)
+                # EVT005_HUD_UX_V3_1_4_EFFECT_NOTICES: compact floating status/buff callouts.
+                _evt005_ux314_tone_colors = {
+                    "buff": (116, 224, 177),
+                    "debuff": (255, 145, 112),
+                    "neutral": (244, 210, 137),
+                }
+                for _evt005_ux314_popup in tuple(battle_hud_effect_popups):
+                    _evt005_ux314_layout = _evt005_ux313_actor_layout.get(
+                        _evt005_ux314_popup.get("actor_id")
+                    )
+                    if _evt005_ux314_layout is None:
+                        continue
+                    _evt005_ux314_actor_image, _evt005_ux314_foot = _evt005_ux314_layout
+                    if _evt005_ux314_actor_image is None:
+                        continue
+                    _evt005_ux314_duration = max(
+                        0.05, float(_evt005_ux314_popup.get("duration", 1.08))
+                    )
+                    _evt005_ux314_progress = min(1.0, max(
+                        0.0, 1.0 - float(_evt005_ux314_popup.get("timer", 0.0)) / _evt005_ux314_duration
+                    ))
+                    _evt005_ux314_eased = 1.0 - (1.0 - _evt005_ux314_progress) ** 3
+                    _evt005_ux314_fade = min(1.0, max(
+                        0.0, (1.0 - _evt005_ux314_progress) / 0.42
+                    ))
+                    _evt005_ux314_alpha = int(245 * _evt005_ux314_fade)
+                    _evt005_ux314_color = _evt005_ux314_tone_colors.get(
+                        _evt005_ux314_popup.get("tone"), (244, 210, 137)
+                    )
+                    _evt005_ux314_actor_rect = _evt005_ux314_actor_image.get_rect(
+                        midbottom=(round(_evt005_ux314_foot[0]), round(_evt005_ux314_foot[1]))
+                    )
+                    _evt005_ux314_label = small_font.render(
+                        str(_evt005_ux314_popup.get("text", "")), True, _evt005_ux314_color
+                    )
+                    _evt005_ux314_pad_x = 9
+                    _evt005_ux314_pad_y = 5
+                    _evt005_ux314_panel_w = _evt005_ux314_label.get_width() + _evt005_ux314_pad_x * 2
+                    _evt005_ux314_panel_h = _evt005_ux314_label.get_height() + _evt005_ux314_pad_y * 2
+                    _evt005_ux314_panel = pygame.Surface(
+                        (_evt005_ux314_panel_w, _evt005_ux314_panel_h), pygame.SRCALPHA
+                    )
+                    pygame.draw.rect(
+                        _evt005_ux314_panel,
+                        (13, 18, 29, int(205 * _evt005_ux314_fade)),
+                        _evt005_ux314_panel.get_rect(), border_radius=7,
+                    )
+                    pygame.draw.rect(
+                        _evt005_ux314_panel,
+                        (*_evt005_ux314_color, int(225 * _evt005_ux314_fade)),
+                        _evt005_ux314_panel.get_rect(), 1, border_radius=7,
+                    )
+                    _evt005_ux314_label.set_alpha(_evt005_ux314_alpha)
+                    _evt005_ux314_panel.blit(
+                        _evt005_ux314_label,
+                        (_evt005_ux314_pad_x, _evt005_ux314_pad_y),
+                    )
+                    _evt005_ux314_side_offset = max(30, int(_evt005_ux314_actor_rect.width * 0.34))
+                    _evt005_ux314_x = _evt005_ux314_actor_rect.centerx + int(
+                        _evt005_ux314_popup.get("lane", 1)
+                    ) * _evt005_ux314_side_offset
+                    _evt005_ux314_y = (
+                        _evt005_ux314_actor_rect.top - 8
+                        - 34 * _evt005_ux314_eased
+                        - int(_evt005_ux314_popup.get("stack", 0)) * 15
+                    )
+                    _evt005_ux314_panel_rect = _evt005_ux314_panel.get_rect(
+                        center=(round(_evt005_ux314_x), round(_evt005_ux314_y))
+                    )
+                    _evt005_ux314_panel_rect.clamp_ip(frame.get_rect())
+                    frame.blit(_evt005_ux314_panel, _evt005_ux314_panel_rect)
                 if battle_spell_flash["timer"] > 0.0:
+                    atlas_key = battle_spell_flash.get("type")
                     atlas_key = battle_spell_flash.get("type")
                     atlas_row = int(battle_spell_flash.get("row", 0))
                     effect_atlas = visual_assets["scaled_effects"].get(atlas_key)
