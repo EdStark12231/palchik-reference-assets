@@ -7,12 +7,12 @@ import pygame
 
 # ============================================================
 # PALCHIK — EVT_005: НАЙДИ СЛАДКИЙ РУЛЕТ
-# EVT005 Scene 14: three routes, literal emotion-sprite markers and pre-invasion cutscene
-# EVT005 Scene 14: scenario pause restoration and F2 display-name correction
+# EVT005 Scene 8: three routes, literal emotion-sprite markers and pre-invasion cutscene
+# EVT005 Scene 8: scenario pause restoration and F2 display-name correction
 # EVT005: per-actor skill cooldowns and goblin head barks
-# EVT005 Scene 14: sequential mercenary entrance and pre-battle dialogue
-# EVT005 hotfix: independent Scene 12 props and Scene 13 class fallback
-# EVT005 Scene 13: full-size dialogue and two response branches
+# EVT005 Scene 8: sequential mercenary entrance and pre-battle dialogue
+# EVT005 hotfix: independent Scene 6 props and Scene 7 class fallback
+# EVT005 Scene 7: full-size dialogue and two response branches
 # Полная тестовая вступительная сцена.
 # Изменяется исключительно этот файл.
 # ============================================================
@@ -717,10 +717,10 @@ CLASSES = [
 NARRATOR_LINES = [
     "Это был сложный и воистину долгий путь...",
     "Вы — Искатель приключений северных земель.",
-    "Ваша дорога привела вас к одинокой хибаре на краю деревни.",
+    "Дорога привела вас к одинокой хибаре на краю деревни.",
     (
         "Стояла необычайно холодная ночь, а в вашем кармане "
-        "явно не хватало медняков на тёплую постель в корчме..."
+        "явно не хватало медяков на тёплую постель в корчме..."
     ),
     (
         "После долгих уговоров, необычно выглядящая хозяйка "
@@ -1239,7 +1239,7 @@ def load_kitchen_item_sprites():
 
 
 
-def load_scene12_prop_sprites():
+def load_scene6_prop_sprites():
     """Load real kitchen props from the two repository kitchen atlases.
 
     Grid definitions are based on the checked source sheets:
@@ -1307,7 +1307,7 @@ def load_scene12_prop_sprites():
         result[item_id] = fit_image(sprite, 38, 38)
 
     if len(result) != 8:
-        raise RuntimeError("Scene 12 expected 8 prop sprites; loaded " + str(len(result)))
+        raise RuntimeError("Scene 6 expected 8 prop sprites; loaded " + str(len(result)))
     return result
 
 
@@ -4091,7 +4091,7 @@ def main():
     room = load_room()
     kitchen_room = load_kitchen_room()
     kitchen_item_sprites = load_kitchen_item_sprites()
-    scene12_prop_sprites = load_scene12_prop_sprites()
+    scene6_prop_sprites = load_scene6_prop_sprites()
     emotions = load_dinara()
     class_images = load_class_images()
     goblin_base_image = load_goblin_base()
@@ -4219,6 +4219,7 @@ def main():
     story_next_action = None
     story_choice_index = 0
     story_emotion = "base"
+    story_background = "kitchen"
 
     # Тестовые значения развития. Их можно менять централизованно после балансировки.
     PROGRESSION_BALANCE = {
@@ -4311,44 +4312,44 @@ def main():
     kitchen_dialogue_elapsed = 0.0
     kitchen_dialogue_next_action = None
 
-    # Scene 13 state: full-body sprites and typed dialogue progression.
-    scene13_lines = []
-    scene13_index = 0
-    scene13_elapsed = 0.0
-    scene13_phase = "opening"
-    scene13_choice_index = 0
-    scene13_player_full_image = None
-    scene13_dinara_emotion = "Счастье"
-    scene13_last_line = None
-    scene13_completed = False
-    # Scene 14 — narrative event queue. Emotion events name the exact Sweety sprite file.
-    scene14_events = []
-    scene14_event_index = 0
-    scene14_current_line = None
-    scene14_elapsed = 0.0
-    scene14_pause_remaining = 0.0
-    scene14_fade_elapsed = 0.0
-    scene14_fade_duration = 0.0
-    scene14_fade_mode = None
-    scene14_screen_black_alpha = 0
-    scene14_dinara_emotion_key = "base"
-    scene14_dinara_image = emotions.get("base", neutral)
-    scene14_player_full_image = None
-    scene14_player_name = ""
-    scene14_choice_index = 0
-    scene14_wise_count = 0
-    scene14_wise_removed = False
-    scene14_timer_remaining = 0.0
-    scene14_branch = None
-    scene14_class_name = ""
-    scene14_weapon_phrase = "своё оружие"
-    scene14_completed = False
-    scene14_enemy_image = None
-    scene14_boss_image = None
-    scene14_enemy_count = 0
-    scene14_enemy_spawn_index = -1
-    scene14_enemy_spawn_elapsed = 0.0
-    scene14_enemy_spawn_duration = 0.72
+    # Scene 7 state: full-body sprites and typed dialogue progression.
+    scene7_lines = []
+    scene7_index = 0
+    scene7_elapsed = 0.0
+    scene7_phase = "opening"
+    scene7_choice_index = 0
+    scene7_player_full_image = None
+    scene7_dinara_emotion = "Счастье"
+    scene7_last_line = None
+    scene7_completed = False
+    # Scene 8 — narrative event queue. Emotion events name the exact Sweety sprite file.
+    scene8_events = []
+    scene8_event_index = 0
+    scene8_current_line = None
+    scene8_elapsed = 0.0
+    scene8_pause_remaining = 0.0
+    scene8_fade_elapsed = 0.0
+    scene8_fade_duration = 0.0
+    scene8_fade_mode = None
+    scene8_screen_black_alpha = 0
+    scene8_dinara_emotion_key = "base"
+    scene8_dinara_image = emotions.get("base", neutral)
+    scene8_player_full_image = None
+    scene8_player_name = ""
+    scene8_choice_index = 0
+    scene8_wise_count = 0
+    scene8_wise_removed = False
+    scene8_timer_remaining = 0.0
+    scene8_branch = None
+    scene8_class_name = ""
+    scene8_weapon_phrase = "своё оружие"
+    scene8_completed = False
+    scene8_enemy_image = None
+    scene8_boss_image = None
+    scene8_enemy_count = 0
+    scene8_enemy_spawn_index = -1
+    scene8_enemy_spawn_elapsed = 0.0
+    scene8_enemy_spawn_duration = 0.72
     running = True
 
     # --------------------------------------------------------
@@ -4441,8 +4442,8 @@ def main():
         kitchen_dialogue_index = 0
         kitchen_dialogue_elapsed = 0.0
         kitchen_dialogue_next_action = None
-        if next_action == "scene12_check_completion":
-            if not scene12_update_completion():
+        if next_action == "scene6_check_completion":
+            if not scene6_update_completion():
                 stage = "kitchen_scene"
             return
 
@@ -4466,19 +4467,24 @@ def main():
     def story_pause(seconds=0.75):
         return {"kind": "pause", "duration": float(seconds)}
 
+    def story_shake(seconds=1.5):
+        return {"kind": "shake", "duration": float(seconds)}
+
     def story_choice(prompt, options):
         return {"kind": "choice", "speaker": "Игрок", "text": prompt,
                 "options": options}
 
-    def start_story_sequence(nodes, next_action):
+    def start_story_sequence(nodes, next_action, background="kitchen"):
         nonlocal stage, story_nodes, story_index, story_elapsed
         nonlocal story_next_action, story_choice_index, story_emotion
+        nonlocal story_background
         story_nodes = list(nodes)
         story_index = 0
         story_elapsed = 0.0
         story_next_action = next_action
         story_choice_index = 0
         story_emotion = "base"
+        story_background = background
         stage = "story_dialogue"
 
     def build_first_battle_story():
@@ -4603,7 +4609,7 @@ def main():
             story_index += 1
             story_elapsed = 0.0
             return
-        if kind == "pause":
+        if kind in ("pause", "shake"):
             duration = node.get("duration", 0.75)
             if story_elapsed < duration:
                 story_elapsed = duration
@@ -4623,6 +4629,12 @@ def main():
             action = story_next_action
             if action == "start_battle":
                 start_battle()
+            elif action == "scene2_return":
+                begin_scene2_return_sequence()
+            elif action == "scene3_intro":
+                begin_scene3_intro_sequence()
+            elif action == "scene4_kitchen":
+                begin_kitchen_intro_dialogue()
             elif action == "victory_return":
                 finish_victory_sequence()
             elif action == "defeat_choices":
@@ -4761,7 +4773,7 @@ def main():
         "Девку в пещеру, этого на мясо!",
     ]
 
-    # EVT005 Scene 12: independent cleanup state for the post-goblin scene.
+    # EVT005 Scene 6: independent cleanup state for the post-goblin scene.
     cleanup_state = {
         "active": False,
         "corpses": [],
@@ -4783,22 +4795,22 @@ def main():
         "started": {"any": False, "bodies": False, "sweep": False, "arrange": False},
     }
 
-    # EVT005 Scene 12 Phase 2: broom, sweeping and return.
-    scene12_asset_root = Path(__file__).resolve().parents[1] / "assets" / "evt005_scene12_cleanup"
-    scene12_sprite_cache = {}
+    # EVT005 Scene 6 Phase 2: broom, sweeping and return.
+    scene6_asset_root = Path(__file__).resolve().parents[1] / "assets" / "evt005_scene12_cleanup"
+    scene6_sprite_cache = {}
 
-    def scene12_sprite(relative_path):
-        cached = scene12_sprite_cache.get(relative_path)
+    def scene6_sprite(relative_path):
+        cached = scene6_sprite_cache.get(relative_path)
         if cached is not None:
             return cached
-        asset_path = scene12_asset_root / relative_path
+        asset_path = scene6_asset_root / relative_path
         if not asset_path.is_file():
             return None
         try:
             loaded = pygame.image.load(str(asset_path)).convert_alpha()
         except (pygame.error, OSError):
             return None
-        scene12_sprite_cache[relative_path] = loaded
+        scene6_sprite_cache[relative_path] = loaded
         return loaded
 
     def finish_battle(result):
@@ -5172,9 +5184,9 @@ def main():
             fast_travel_restore_state = None
             fast_travel_active = False
 
-        # F2 is a shortcut into the same encounter, not a bypass of Scene 12.
+        # F2 is a shortcut into the same encounter, not a bypass of Scene 6.
         if was_fast_travel:
-            print("[EVT005] F2 battle completed; continuing through Scene 12.")
+            print("[EVT005] F2 battle completed; continuing through Scene 6.")
 
         # The two defeated goblins become persistent kitchen-world objects.
         cleanup_state["active"] = True
@@ -5215,9 +5227,9 @@ def main():
         cleanup_state["sweep_started_ms"] = 0
         cleanup_state["complete"] = False
 
-        # Scene 12 uses genuine cookware/utensil props from the two GitHub kitchen atlases.
+        # Scene 6 uses genuine cookware/utensil props from the two GitHub kitchen atlases.
         # The general ingredient layout remains unchanged for earlier recipe interactions.
-        scene12_prop_specs = (
+        scene6_prop_specs = (
             ("whisk", "Венчик", "props1", (410.0, 266.0), (205.0, 320.0)),
             ("spatula", "Лопатка", "props1", (475.0, 266.0), (300.0, 352.0)),
             ("rolling_pin", "Скалка", "props1", (540.0, 266.0), (395.0, 320.0)),
@@ -5227,7 +5239,7 @@ def main():
             ("tongs", "Щипцы", "props2", (845.0, 194.0), (775.0, 320.0)),
             ("ladle", "Половник", "props2", (910.0, 194.0), (855.0, 352.0)),
         )
-        scene12_prop_descriptions = {
+        scene6_prop_descriptions = {
             "whisk": "Венчик для приготовления теста.",
             "spatula": "Кухонная лопатка.",
             "rolling_pin": "Скалка для раскатывания теста.",
@@ -5238,42 +5250,42 @@ def main():
             "ladle": "Половник для приготовления еды.",
         }
 
-        # Scene 12 props are independent world objects. Never borrow or overwrite recipe slots.
-        for scene12_prop_index, scene12_spec in enumerate(scene12_prop_specs):
-            scene12_prop_id, scene12_prop_name, scene12_sheet_key, scene12_home, scene12_scatter = scene12_spec
-            scene12_image = scene12_prop_sprites[scene12_prop_id]
-            scene12_world_item = next((item for item in kitchen_items if item.get("id") == scene12_prop_id), None)
-            if scene12_world_item is None:
-                scene12_world_item = {
-                    "id": scene12_prop_id,
-                    "name": scene12_prop_name,
-                    "description": scene12_prop_descriptions[scene12_prop_id],
-                    "image": scene12_image,
-                    "position": scene12_scatter,
-                    "approach": (float(scene12_scatter[0]), KITCHEN_ITEM_APPROACH_Y),
-                    "rect": scene12_image.get_rect(center=scene12_scatter),
+        # Scene 6 props are independent world objects. Never borrow or overwrite recipe slots.
+        for scene6_prop_index, scene6_spec in enumerate(scene6_prop_specs):
+            scene6_prop_id, scene6_prop_name, scene6_sheet_key, scene6_home, scene6_scatter = scene6_spec
+            scene6_image = scene6_prop_sprites[scene6_prop_id]
+            scene6_world_item = next((item for item in kitchen_items if item.get("id") == scene6_prop_id), None)
+            if scene6_world_item is None:
+                scene6_world_item = {
+                    "id": scene6_prop_id,
+                    "name": scene6_prop_name,
+                    "description": scene6_prop_descriptions[scene6_prop_id],
+                    "image": scene6_image,
+                    "position": scene6_scatter,
+                    "approach": (float(scene6_scatter[0]), KITCHEN_ITEM_APPROACH_Y),
+                    "rect": scene6_image.get_rect(center=scene6_scatter),
                 }
-                kitchen_items.append(scene12_world_item)
+                kitchen_items.append(scene6_world_item)
             else:
-                scene12_world_item.update({
-                    "name": scene12_prop_name,
-                    "description": scene12_prop_descriptions[scene12_prop_id],
-                    "image": scene12_image,
-                    "position": scene12_scatter,
-                    "approach": (float(scene12_scatter[0]), KITCHEN_ITEM_APPROACH_Y),
-                    "rect": scene12_image.get_rect(center=scene12_scatter),
+                scene6_world_item.update({
+                    "name": scene6_prop_name,
+                    "description": scene6_prop_descriptions[scene6_prop_id],
+                    "image": scene6_image,
+                    "position": scene6_scatter,
+                    "approach": (float(scene6_scatter[0]), KITCHEN_ITEM_APPROACH_Y),
+                    "rect": scene6_image.get_rect(center=scene6_scatter),
                 })
             cleanup_state["props"].append({
-                "id": scene12_prop_id,
-                "name": scene12_prop_name,
-                "world_item": scene12_world_item,
-                "target": tuple(scene12_home),
+                "id": scene6_prop_id,
+                "name": scene6_prop_name,
+                "world_item": scene6_world_item,
+                "target": tuple(scene6_home),
                 "status": "scattered",
             })
-        if len(cleanup_state["props"]) != len(scene12_prop_specs):
-            raise RuntimeError("Scene 12 prop setup failed: expected " + str(len(scene12_prop_specs)) + ", found " + str(len(cleanup_state["props"])))
+        if len(cleanup_state["props"]) != len(scene6_prop_specs):
+            raise RuntimeError("Scene 6 prop setup failed: expected " + str(len(scene6_prop_specs)) + ", found " + str(len(cleanup_state["props"])))
 
-        # Scene 12 opening — supplied scenario, including the broom hand-off.
+        # Scene 6 opening — supplied scenario, including the broom hand-off.
         kitchen_dialogue_lines = [
             {"speaker": "Динара", "text": "Вечно одни проблемы от этих гоблинов..."},
             {"speaker": "Динара", "text": "Ты только посмотри, какой беспорядок..."},
@@ -5296,7 +5308,7 @@ def main():
         kitchen_notice = "ЛКМ — подойти к телу гоблина."
         kitchen_notice_timer = 5.0
         stage = "kitchen_dialogue"
-        print("[EVT005] Scene 12 started; two goblin corpses are available for cleanup.")
+        print("[EVT005] Scene 6 started; two goblin corpses are available for cleanup.")
 
 
     def battle_menu_labels(mode=None):
@@ -6894,7 +6906,7 @@ def main():
                 battle_message_timer = 1.2
         if battle_engine.result:
             finish_battle(battle_engine.result)
-    def scene12_update_completion():
+    def scene6_update_completion():
         nonlocal kitchen_notice, kitchen_notice_timer
 
         if not cleanup_state["active"] or cleanup_state["complete"]:
@@ -6912,8 +6924,8 @@ def main():
         cleanup_state["complete"] = True
         kitchen_notice = "Все три дела выполнены. Кухня приведена в порядок."
         kitchen_notice_timer = 5.0
-        print("[EVT005] Scene 12 completed: bodies, placement and sweeping are done.")
-        begin_scene13()
+        print("[EVT005] Scene 6 completed: bodies, placement and sweeping are done.")
+        begin_scene7()
         return True
 
     # --------------------------------------------------------
@@ -7203,7 +7215,7 @@ def main():
                 # Игрок.
                 {
                     "speaker": "Игрок",
-                    "text": "Ох... извините, *зевок*",
+                    "text": "Ох... извини, *зевок*",
                     "emotion": "base",
                 },
                 {
@@ -7335,6 +7347,131 @@ def main():
             "class_select"
         )
 
+    def begin_scene1_class_reaction():
+        class_name = selected_class_data.get("name", "ВОИН") if selected_class_data else "ВОИН"
+        class_word = {
+            "ПАЛАДИН": "паладин",
+            "МАГ": "маг",
+            "ПЛУТ": "разбойник",
+            "ВОИН": "воин",
+        }.get(class_name, "искатель приключений")
+        player_label = player_name.strip() or "Игрок"
+        nodes = [
+            story_line("Рассказчик", "Вы гордо расправляете плечи, чтобы показать себя во всей красе.", "Счастье"),
+            story_line("Рассказчик", "Кажется, ваша попытка покрасоваться перед девушкой потерпела полное поражение.", "Счастье"),
+            story_line("Динара", f"Ой, и правда {class_word},", "Счастье"),
+            story_line("Динара", "Дела, видать, у тебя идут совсем не важно..", "base"),
+            story_line("Динара", "Ничего, поможешь приготовить мне сладкий рулет", "base"),
+            story_line("Динара", 'И так уж и быть, поищу у себя что-нибудь достойное для тебя, "герой"', "base"),
+            story_line("Рассказчик", "Вы осматриваете себя."),
+            story_line("Рассказчик", "И правда, вам давно стоило бы обновить свой потрёпанный гардероб."),
+            story_line("Рассказчик", "Тем не менее, вам кажется, что несмотря на некоторые явные изъяны"),
+            story_line("Рассказчик", "Вы всё ещё выглядите вполне неплохо."),
+            story_line("Мысль игрока", "И чего это она.."),
+            story_line(player_label, "Сладкий рулет говоришь.."),
+            story_pause(0.8),
+            story_line(player_label, "Хорошо, мне нужно немного времени привести себя в порядок"),
+            story_line(player_label, "И можно будет приступать..."),
+            story_line("Динара", "Корыто на улице.", "довольна"),
+            story_line("Динара", "Снимай с себя эти обноски и ступай обмываться.", "Очень довольна"),
+            story_line("Динара", "Я заштопаю твою рубаху.", "Очень довольна"),
+        ]
+        start_story_sequence(nodes, "scene2_return", background="room")
+
+    def begin_scene2_return_sequence():
+        player_label = player_name.strip() or "Игрок"
+        nodes = [
+            story_pause(0.7),
+            story_line("Рассказчик", "Вы помылись в бадье как смогли."),
+            story_line("Рассказчик", "Некоторое время спустя"),
+            story_line("Рассказчик", "Вы возвращаетесь в дом."),
+            story_line("Рассказчик", "Ледяная вода и стужа поспособствовали"),
+            story_line("Рассказчик", "Вашему скорейшему возвращению."),
+            story_line("Рассказчик", "Сидя на кровати хозяйка хибары неспешно штопала ваши портки.."),
+            story_pause(0.9),
+            story_line("Рассказчик", "Вы невольно улыбнулись."),
+            story_shake(1.5),
+            story_line("Рассказчик", "Вы ловите на себе ехидный взгляд Динары.", "Счастье"),
+            story_pause(0.7),
+            story_line("Динара", "Не думала, что ты так быстро", "Счастье"),
+            story_line("Динара", "Я не успела подштопать штаны", "base"),
+            story_pause(0.7),
+            story_line("Динара", "Посмотри в сундуке", "base"),
+            story_line("Динара", "Там должны лежать штаны моего брата", "base"),
+            story_line("Динара", "Думаю, они будут тебе в самый раз", "base"),
+            story_choice(
+                "Как поступить?",
+                [
+                    {
+                        "label": "Принять предложение",
+                        "branch": [
+                            story_line("Рассказчик", "Прикрывая своё достоинство, вы побрели к сундуку."),
+                            story_pause(0.8),
+                            story_line("Рассказчик", "Штаны братца Динары оказались вам слегка великоваты"),
+                            story_line("Рассказчик", "Но в целом были вполне неплохими."),
+                            story_line(player_label, "Благодарю"),
+                            story_line("Динара", "Да, немного великоваты", "base"),
+                            story_line("Динара", "Ничего страшного", "base"),
+                        ],
+                    },
+                    {
+                        "label": "Отказаться",
+                        "branch": [
+                            story_line(player_label, "Я предпочитаю ходить нагим после помывки!"),
+                            story_line("Рассказчик", "Несмотря на сильную дрожь"),
+                            story_line("Рассказчик", "Вы гордо выпрямили спину, уперев руки в бока"),
+                            story_line("Рассказчик", "Отказываясь от её предложения."),
+                            story_line("Рассказчик", "Не совсем было ясно, чего вы ожидали"),
+                            story_line("Рассказчик", "Но хозяйка хибары громко рассмеялась..."),
+                            story_line("Динара", "Ха-ха!", "Счастье"),
+                            story_line("Динара", 'Твоё дело, "герой"', "Счастье"),
+                            story_line("Динара", "Садись пока на сундук и жди, я скоро закончу", "Счастье"),
+                        ],
+                    },
+                ],
+            ),
+        ]
+        start_story_sequence(nodes, "scene3_intro", background="room")
+
+    def begin_scene3_intro_sequence():
+        player_label = player_name.strip() or "Игрок"
+        class_name = selected_class_data.get("name", "ВОИН") if selected_class_data else "ВОИН"
+        class_line = {
+            "ПЛУТ": "Чтож, я не зря тебе сказала брать клинки, разбойник.",
+            "ПАЛАДИН": "Чтож, держи свой молот крепко, паладин, тебе сегодня понадобится.",
+            "МАГ": "Как хорошо, что ты владеешь магией... Вспоминай свои лучшие заклинания",
+            "ВОИН": "Надеюсь, твой мечь хорошо заточен, воин, и твои руки не дрогнут при виде врагов.",
+        }.get(class_name, "Надеюсь, ты справишься, герой.")
+        nodes = [
+            story_line("Рассказчик", "Воистину это самая просторная, чистая и, что немаловажно, уютная кухня, что вы когда-либо видели."),
+            story_line(player_label, "Так.. С чем говоришь нужно помочь?"),
+            story_line("Динара", "Сладкий рулет.", "вопрос"),
+            story_line("Динара", "Ты должен помочь приготовить мне сладкий рулет.", "вопрос"),
+            story_line(player_label, "Вот как..."),
+            story_line(player_label, "Так с чего мы начнём?"),
+            story_line("Динара", "Ты должен будешь меня защищать", "вопрос"),
+            story_line(player_label, "Защищать??"),
+            story_line(player_label, "От кого мне тебя защищать?"),
+            story_line(player_label, "Боишься, что из яиц полезут драконы?"),
+            story_line("Динара", "Угу, Очень.", "base"),
+            story_line("Динара", "И как только ты догадался?", "base"),
+            story_line(player_label, "Ну это слишком очевидно!"),
+            story_line("Динара", "...", "base"),
+            story_line("Динара", "Ты и правда особенный.", "base"),
+            story_pause(0.9),
+            story_line("Динара", "Так уж вышло, что все вокруг наслышаны о моём мастерстве приготовления сладкого рулета", "base"),
+            story_line("Динара", "И все вокруг пытаются отобрать мой сладкий рулет.", "base"),
+            story_line("Динара", "Даже в процессе готовки", "base"),
+            story_line(player_label, "..."),
+            story_line(player_label, "Хорошо, допустим..."),
+            story_line("Рассказчик", "Вам кажется, что над вами буквально стебутся."),
+            story_line("Рассказчик", "Вы не верите словам девушки и мысленно готовите себя"),
+            story_line("Рассказчик", "К очень увлекательному процессу."),
+            story_line("Рассказчик", "Тем не менее, по лицу девушки было видно, что говорит она вполне серьёзно."),
+            story_line("Динара", class_line, "base"),
+        ]
+        start_story_sequence(nodes, "scene4_kitchen", background="kitchen")
+
     def confirm_class():
         nonlocal stage
         nonlocal selected_class_data
@@ -7401,7 +7538,7 @@ def main():
                     "emotion": "base",
                 },
             ],
-            "kitchen_intro"
+            "scene1_class_reaction"
         )
 
     # --------------------------------------------------------
@@ -7452,6 +7589,8 @@ def main():
             inspection_pause_elapsed = 0.0
             current_emotion = "base"
 
+        elif stage == "scene1_class_reaction":
+            begin_scene1_class_reaction()
         elif stage == "kitchen_intro":
             begin_kitchen_intro_dialogue()
 
@@ -7459,36 +7598,36 @@ def main():
     # Общий обработчик продолжения
     # --------------------------------------------------------
 
-    def begin_scene13():
+    def begin_scene7():
         nonlocal stage
-        nonlocal scene13_lines, scene13_index, scene13_elapsed
-        nonlocal scene13_phase, scene13_choice_index
-        nonlocal scene13_player_full_image, scene13_dinara_emotion
-        nonlocal scene13_last_line, scene13_completed
+        nonlocal scene7_lines, scene7_index, scene7_elapsed
+        nonlocal scene7_phase, scene7_choice_index
+        nonlocal scene7_player_full_image, scene7_dinara_emotion
+        nonlocal scene7_last_line, scene7_completed
 
-        scene13_class_data = selected_class_data
-        if not isinstance(scene13_class_data, dict) or not scene13_class_data.get("file"):
-            scene13_class_data = None
+        scene7_class_data = selected_class_data
+        if not isinstance(scene7_class_data, dict) or not scene7_class_data.get("file"):
+            scene7_class_data = None
             if isinstance(selected_class, str):
-                scene13_class_name = selected_class.strip().casefold()
-                scene13_class_data = next((entry for entry in CLASSES if entry.get("name", "").casefold() == scene13_class_name), None)
+                scene7_class_name = selected_class.strip().casefold()
+                scene7_class_data = next((entry for entry in CLASSES if entry.get("name", "").casefold() == scene7_class_name), None)
             else:
                 try:
-                    scene13_class_index = int(selected_class)
+                    scene7_class_index = int(selected_class)
                 except (TypeError, ValueError):
-                    scene13_class_index = -1
-                if 0 <= scene13_class_index < len(CLASSES):
-                    scene13_class_data = CLASSES[scene13_class_index]
-            if not isinstance(scene13_class_data, dict) or not scene13_class_data.get("file"):
-                raise RuntimeError("Scene 13 cannot resolve the selected class. selected_class=" + repr(selected_class))
-            print("[EVT005] Scene 13 class fallback used:", scene13_class_data.get("name", "unknown"))
+                    scene7_class_index = -1
+                if 0 <= scene7_class_index < len(CLASSES):
+                    scene7_class_data = CLASSES[scene7_class_index]
+            if not isinstance(scene7_class_data, dict) or not scene7_class_data.get("file"):
+                raise RuntimeError("Scene 7 cannot resolve the selected class. selected_class=" + repr(selected_class))
+            print("[EVT005] Scene 7 class fallback used:", scene7_class_data.get("name", "unknown"))
 
-        player_asset = CHAR_DIR / scene13_class_data["file"]
+        player_asset = CHAR_DIR / scene7_class_data["file"]
         full_player = crop_transparent_bounds(load_image(player_asset))
-        scene13_player_full_image = fit_image(full_player, 350, 470)
+        scene7_player_full_image = fit_image(full_player, 350, 470)
 
         display_name = player_name.strip() or "Игрок"
-        scene13_lines = [
+        scene7_lines = [
             {"speaker": "Рассказчик", "text": "Вы потрудились на славу.", "emotion": "Счастье"},
             {"speaker": "Рассказчик", "text": "Кухня наконец была убрана.", "emotion": "Счастье"},
             {"speaker": "Рассказчик", "text": "Гоблины зализывают раны в яме, где вы их бросили.", "emotion": "Счастье"},
@@ -7497,42 +7636,43 @@ def main():
             {"speaker": "Динара", "text": f"Знаешь, {display_name}, ты молодец", "emotion": "Счастье"},
             {"speaker": "Динара", "text": "Честно, даже подумать не могла, что ты так быстро справишься!", "emotion": "Счастье"},
         ]
-        scene13_index = 0
-        scene13_elapsed = 0.0
-        scene13_phase = "opening"
-        scene13_choice_index = 0
-        scene13_dinara_emotion = "Счастье"
-        scene13_last_line = None
-        scene13_completed = False
-        stage = "scene13_dialogue"
-        print("[EVT005] Scene 13 started with full-size player and Dinara sprites.")
+        scene7_index = 0
+        scene7_elapsed = 0.0
+        scene7_phase = "opening"
+        scene7_choice_index = 0
+        scene7_dinara_emotion = "Счастье"
+        scene7_last_line = None
+        scene7_completed = False
+        stage = "scene7_dialogue"
+        print("[EVT005] Scene 7 started with full-size player and Dinara sprites.")
 
-    def begin_scene13_branch(choice_index):
+    def begin_scene7_branch(choice_index):
         nonlocal stage
-        nonlocal scene13_lines, scene13_index, scene13_elapsed
-        nonlocal scene13_phase, scene13_dinara_emotion
-        nonlocal scene13_choice_index, scene13_last_line
+        nonlocal scene7_lines, scene7_index, scene7_elapsed
+        nonlocal scene7_phase, scene7_dinara_emotion
+        nonlocal scene7_choice_index, scene7_last_line
 
-        scene13_choice_index = int(choice_index)
-        scene13_index = 0
-        scene13_elapsed = 0.0
-        scene13_phase = "branch"
+        scene7_choice_index = int(choice_index)
+        scene7_index = 0
+        scene7_elapsed = 0.0
+        scene7_phase = "branch"
 
-        if scene13_choice_index == 0:
-            scene13_dinara_emotion = "Счастье"
-            scene13_lines = [
+        if scene7_choice_index == 0:
+            scene7_dinara_emotion = "Счастье"
+            scene7_lines = [
                 {"speaker": player_name or "Игрок", "text": "Ну..", "emotion": "Счастье"},
                 {"speaker": player_name or "Игрок", "text": "Это было слишком просто", "emotion": "Счастье"},
                 {"speaker": "Рассказчик", "text": "Вы как могли кокетливо подмигнули Динаре.", "emotion": "Очень довольна"},
                 {"speaker": "Рассказчик", "text": "Вы очень довольны собой.", "emotion": "Очень довольна"},
-                {"speaker": "Динара", "text": "Ни сколечко в этом не сомневаюсь", "emotion": "Очень довольна"},
+                {"speaker": "Динара", "text": "Хах, вот как.", "emotion": "Очень довольна"},
+                {"speaker": "Динара", "text": "Нисколько в этом не сомневаюсь.", "emotion": "Очень довольна"},
                 {"speaker": "Рассказчик", "text": "Вы улыбнулись девушке в ответ.", "emotion": "Счастье"},
                 {"speaker": "Рассказчик", "text": "Но что-то не давало вам покоя..", "emotion": "Счастье"},
                 {"speaker": "Рассказчик", "text": "Вы погрузились в собственные мысли, дабы разыскать там ответ.", "emotion": "Счастье"},
             ]
         else:
-            scene13_dinara_emotion = "Счастье"
-            scene13_lines = [
+            scene7_dinara_emotion = "Счастье"
+            scene7_lines = [
                 {"speaker": "Рассказчик", "text": "Вы приняли горделивую позу.", "emotion": "Счастье"},
                 {"speaker": player_name or "Игрок", "text": "Ха-ха!", "emotion": "Счастье"},
                 {"speaker": player_name or "Игрок", "text": "Расплюнуть!", "emotion": "Счастье"},
@@ -7547,68 +7687,68 @@ def main():
                 {"speaker": "Рассказчик", "text": "Немного расстроившись, вы погрузились в собственные мысли.", "emotion": "Счастье"},
             ]
 
-        stage = "scene13_dialogue"
-        print("[EVT005] Scene 13 response branch selected:", scene13_choice_index + 1)
+        stage = "scene7_dialogue"
+        print("[EVT005] Scene 7 response branch selected:", scene7_choice_index + 1)
 
-    def advance_scene13():
+    def advance_scene7():
         nonlocal stage
-        nonlocal scene13_index, scene13_elapsed
-        nonlocal scene13_phase, scene13_last_line, scene13_dinara_emotion
+        nonlocal scene7_index, scene7_elapsed
+        nonlocal scene7_phase, scene7_last_line, scene7_dinara_emotion
 
-        if not scene13_lines:
+        if not scene7_lines:
             return
 
-        if scene13_phase not in ("opening", "branch"):
+        if scene7_phase not in ("opening", "branch"):
             return
 
-        line = scene13_lines[scene13_index]
-        if visible_character_count(line["text"], scene13_elapsed) < len(line["text"]):
-            scene13_elapsed = text_duration(line["text"]) + 1.0
+        line = scene7_lines[scene7_index]
+        if visible_character_count(line["text"], scene7_elapsed) < len(line["text"]):
+            scene7_elapsed = text_duration(line["text"]) + 1.0
             return
 
-        scene13_index += 1
-        scene13_elapsed = 0.0
+        scene7_index += 1
+        scene7_elapsed = 0.0
 
-        if scene13_index < len(scene13_lines):
-            next_line = scene13_lines[scene13_index]
+        if scene7_index < len(scene7_lines):
+            next_line = scene7_lines[scene7_index]
             if next_line.get("emotion"):
-                scene13_dinara_emotion = next_line["emotion"]
+                scene7_dinara_emotion = next_line["emotion"]
             return
 
-        if scene13_phase == "opening":
-            scene13_phase = "choice"
-            stage = "scene13_choice"
-            scene13_choice_index = 0
+        if scene7_phase == "opening":
+            scene7_phase = "choice"
+            stage = "scene7_choice"
+            scene7_choice_index = 0
         else:
-            scene13_last_line = scene13_lines[-1]
-            scene13_elapsed = 0.0
-            scene13_phase = "end"
-            stage = "scene13_end"
+            scene7_last_line = scene7_lines[-1]
+            scene7_elapsed = 0.0
+            scene7_phase = "end"
+            stage = "scene7_end"
 
-    def scene14_say(speaker, text):
-        resolved_name = scene14_player_name or player_name or "Игрок"
+    def scene8_say(speaker, text):
+        resolved_name = scene8_player_name or player_name or "Игрок"
         text = str(text).replace("(игрок)", resolved_name).replace("(герой)", resolved_name)
         if speaker in ("Игрок", "player"):
             speaker = resolved_name
         return {"kind": "line", "speaker": speaker, "text": text}
 
-    def scene14_emotion(sprite_name):
+    def scene8_emotion(sprite_name):
         return {"kind": "emotion", "name": str(sprite_name).strip()}
 
-    def scene14_pause(seconds=0.9):
+    def scene8_pause(seconds=0.9):
         return {"kind": "pause", "seconds": float(seconds)}
 
-    def scene14_fade(mode, seconds=0.85):
+    def scene8_fade(mode, seconds=0.85):
         return {"kind": "fade", "mode": mode, "seconds": float(seconds)}
 
-    def scene14_choice_event():
+    def scene8_choice_event():
         return {"kind": "choice"}
 
-    def scene14_timer_event(seconds=3600.0):
+    def scene8_timer_event(seconds=3600.0):
         return {"kind": "wise_timer", "seconds": float(seconds)}
 
-    def scene14_load_emotion(sprite_name):
-        nonlocal scene14_dinara_emotion_key, scene14_dinara_image
+    def scene8_load_emotion(sprite_name):
+        nonlocal scene8_dinara_emotion_key, scene8_dinara_image
         requested = str(sprite_name).strip()
         matches = [
             path for path in SWEETY_DIR.iterdir()
@@ -7618,7 +7758,7 @@ def main():
         ]
         if len(matches) != 1:
             raise RuntimeError(
-                "Scene 14 emotion marker 'эмоция " + requested
+                "Scene 8 emotion marker 'эмоция " + requested
                 + "' must resolve to exactly one Sweety PNG; found " + str(len(matches))
             )
         path = matches[0]
@@ -7629,523 +7769,523 @@ def main():
             new_width = max(1, round(raw.get_width() * SPRITE_HEIGHT / raw.get_height()))
             image = pygame.transform.smoothscale(raw, (new_width, SPRITE_HEIGHT))
             emotions[cache_key] = image
-        scene14_dinara_emotion_key = cache_key
-        scene14_dinara_image = image
+        scene8_dinara_emotion_key = cache_key
+        scene8_dinara_image = image
 
-    def scene14_set_events(events):
-        nonlocal scene14_events, scene14_event_index, scene14_current_line
-        nonlocal scene14_elapsed, stage
-        scene14_events = list(events)
-        scene14_event_index = 0
-        scene14_current_line = None
-        scene14_elapsed = 0.0
-        scene14_enter_next_event()
+    def scene8_set_events(events):
+        nonlocal scene8_events, scene8_event_index, scene8_current_line
+        nonlocal scene8_elapsed, stage
+        scene8_events = list(events)
+        scene8_event_index = 0
+        scene8_current_line = None
+        scene8_elapsed = 0.0
+        scene8_enter_next_event()
 
-    def scene14_enter_next_event():
-        nonlocal scene14_event_index, scene14_current_line
-        nonlocal scene14_pause_remaining, scene14_fade_elapsed
-        nonlocal scene14_fade_duration, scene14_fade_mode
-        nonlocal scene14_screen_black_alpha, scene14_timer_remaining, stage
-        nonlocal scene14_choice_index, scene14_completed, scene14_elapsed
-        nonlocal scene14_enemy_count, scene14_enemy_spawn_index
-        nonlocal scene14_enemy_spawn_elapsed, scene14_enemy_spawn_duration
+    def scene8_enter_next_event():
+        nonlocal scene8_event_index, scene8_current_line
+        nonlocal scene8_pause_remaining, scene8_fade_elapsed
+        nonlocal scene8_fade_duration, scene8_fade_mode
+        nonlocal scene8_screen_black_alpha, scene8_timer_remaining, stage
+        nonlocal scene8_choice_index, scene8_completed, scene8_elapsed
+        nonlocal scene8_enemy_count, scene8_enemy_spawn_index
+        nonlocal scene8_enemy_spawn_elapsed, scene8_enemy_spawn_duration
 
-        while scene14_event_index < len(scene14_events):
-            event = scene14_events[scene14_event_index]
+        while scene8_event_index < len(scene8_events):
+            event = scene8_events[scene8_event_index]
             kind = event.get("kind")
             if kind == "emotion":
                 # Literal scenario syntax: 'эмоция (sprite filename stem)'.
-                scene14_load_emotion(event.get("name", ""))
-                scene14_event_index += 1
+                scene8_load_emotion(event.get("name", ""))
+                scene8_event_index += 1
                 continue
             if kind == "choice":
-                scene14_current_line = None
-                scene14_elapsed = 0.0
-                scene14_choice_index = 0
-                stage = "scene14_choice"
+                scene8_current_line = None
+                scene8_elapsed = 0.0
+                scene8_choice_index = 0
+                stage = "scene8_choice"
                 return
             if kind == "pause":
                 # Keep the preceding completed line visible during the authored pause.
-                scene14_pause_remaining = max(0.0, float(event.get("seconds", 0.9)))
-                stage = "scene14_pause"
+                scene8_pause_remaining = max(0.0, float(event.get("seconds", 0.9)))
+                stage = "scene8_pause"
                 return
             if kind == "fade":
-                scene14_current_line = None
-                scene14_fade_mode = event.get("mode", "close")
-                scene14_fade_duration = max(0.05, float(event.get("seconds", 0.85)))
-                scene14_fade_elapsed = 0.0
-                if scene14_fade_mode == "close":
-                    scene14_screen_black_alpha = 0
-                elif scene14_fade_mode == "open":
-                    scene14_screen_black_alpha = 255
-                stage = "scene14_fade"
+                scene8_current_line = None
+                scene8_fade_mode = event.get("mode", "close")
+                scene8_fade_duration = max(0.05, float(event.get("seconds", 0.85)))
+                scene8_fade_elapsed = 0.0
+                if scene8_fade_mode == "close":
+                    scene8_screen_black_alpha = 0
+                elif scene8_fade_mode == "open":
+                    scene8_screen_black_alpha = 255
+                stage = "scene8_fade"
                 return
             if kind == "wise_timer":
-                scene14_current_line = None
-                scene14_elapsed = 0.0
-                scene14_timer_remaining = max(1.0, float(event.get("seconds", 3600.0)))
-                stage = "scene14_wise_timer"
+                scene8_current_line = None
+                scene8_elapsed = 0.0
+                scene8_timer_remaining = max(1.0, float(event.get("seconds", 3600.0)))
+                stage = "scene8_wise_timer"
                 return
             if kind == "enemy_spawn":
-                scene14_enemy_spawn_index = int(event.get("index", -1))
-                if scene14_enemy_spawn_index not in (0, 1, 2, 3):
-                    raise RuntimeError("Scene 14 enemy spawn index must be 0..3.")
-                scene14_enemy_count = max(scene14_enemy_count, scene14_enemy_spawn_index + 1)
-                scene14_enemy_spawn_elapsed = 0.0
-                scene14_enemy_spawn_duration = max(0.35, float(event.get("seconds", 0.72)))
-                stage = "scene14_enemy_spawn"
+                scene8_enemy_spawn_index = int(event.get("index", -1))
+                if scene8_enemy_spawn_index not in (0, 1, 2, 3):
+                    raise RuntimeError("Scene 8 enemy spawn index must be 0..3.")
+                scene8_enemy_count = max(scene8_enemy_count, scene8_enemy_spawn_index + 1)
+                scene8_enemy_spawn_elapsed = 0.0
+                scene8_enemy_spawn_duration = max(0.35, float(event.get("seconds", 0.72)))
+                stage = "scene8_enemy_spawn"
                 return
             if kind == "line":
-                scene14_current_line = event
-                scene14_elapsed = 0.0
-                stage = "scene14_dialogue"
+                scene8_current_line = event
+                scene8_elapsed = 0.0
+                stage = "scene8_dialogue"
                 return
             if kind == "end":
-                stage = "scene14_invasion_ready"
-                scene14_completed = True
-                print("[EVT005] Scene 14 completed; Scene 15 barbarian encounter is next.")
+                stage = "scene8_invasion_ready"
+                scene8_completed = True
+                print("[EVT005] Scene 8 completed; Scene 15 barbarian encounter is next.")
                 return
-            raise RuntimeError("Unknown Scene 14 event kind: " + repr(kind))
+            raise RuntimeError("Unknown Scene 8 event kind: " + repr(kind))
 
-        scene14_current_line = None
-        stage = "scene14_invasion_ready"
-        scene14_completed = True
-        print("[EVT005] Scene 14 completed; Scene 15 barbarian encounter is next.")
+        scene8_current_line = None
+        stage = "scene8_invasion_ready"
+        scene8_completed = True
+        print("[EVT005] Scene 8 completed; Scene 15 barbarian encounter is next.")
 
-    def scene14_spawn_enemy(index, seconds=0.72):
+    def scene8_spawn_enemy(index, seconds=0.72):
         return {"kind": "enemy_spawn", "index": int(index), "seconds": float(seconds)}
 
-    def scene14_prepare_enemy_visuals():
-        nonlocal scene14_enemy_image, scene14_boss_image
-        nonlocal scene14_enemy_count, scene14_enemy_spawn_index
+    def scene8_prepare_enemy_visuals():
+        nonlocal scene8_enemy_image, scene8_boss_image
+        nonlocal scene8_enemy_count, scene8_enemy_spawn_index
         enemy_path = CHAR_DIR / "Mercenary Base.png"
         if not enemy_path.is_file():
             raise FileNotFoundError("Не найден временный спрайт противников: " + str(enemy_path))
         enemy_source = crop_transparent_bounds(load_image(enemy_path))
-        scene14_enemy_image = fit_image(enemy_source, 112, 158)
+        scene8_enemy_image = fit_image(enemy_source, 112, 158)
         # Temporary leader uses the same artwork, enlarged by approximately 40%.
-        scene14_boss_image = fit_image(enemy_source, 157, 221)
-        scene14_enemy_count = 0
-        scene14_enemy_spawn_index = -1
+        scene8_boss_image = fit_image(enemy_source, 157, 221)
+        scene8_enemy_count = 0
+        scene8_enemy_spawn_index = -1
 
-    def scene14_draw_enemy_lineup(surface):
-        # Keep the selected-class hero and Dinara at their full-size Scene 14 scale.
-        if scene14_player_full_image is not None:
-            draw_character(surface, scene14_player_full_image, 135, 250)
-        if scene14_dinara_image is not None:
-            draw_character(surface, scene14_dinara_image, 380, 250)
+    def scene8_draw_enemy_lineup(surface):
+        # Keep the selected-class hero and Dinara at their full-size Scene 8 scale.
+        if scene8_player_full_image is not None:
+            draw_character(surface, scene8_player_full_image, 135, 250)
+        if scene8_dinara_image is not None:
+            draw_character(surface, scene8_dinara_image, 380, 250)
 
         target_x = (560, 660, 760, 875)
-        for enemy_index in range(scene14_enemy_count):
-            sprite = scene14_boss_image if enemy_index == 3 else scene14_enemy_image
+        for enemy_index in range(scene8_enemy_count):
+            sprite = scene8_boss_image if enemy_index == 3 else scene8_enemy_image
             if sprite is None:
                 continue
             rect = sprite.get_rect(midbottom=(target_x[enemy_index], 360))
             surface.blit(sprite, rect)
 
-    def begin_scene14():
-        nonlocal stage, scene14_player_full_image, scene14_player_name
-        nonlocal scene14_dinara_image, scene14_dinara_emotion_key
-        nonlocal scene14_wise_count, scene14_wise_removed, scene14_branch
-        nonlocal scene14_class_name, scene14_weapon_phrase
-        nonlocal scene14_completed, scene14_screen_black_alpha
+    def begin_scene8():
+        nonlocal stage, scene8_player_full_image, scene8_player_name
+        nonlocal scene8_dinara_image, scene8_dinara_emotion_key
+        nonlocal scene8_wise_count, scene8_wise_removed, scene8_branch
+        nonlocal scene8_class_name, scene8_weapon_phrase
+        nonlocal scene8_completed, scene8_screen_black_alpha
 
-        if scene13_player_full_image is None:
-            raise RuntimeError("Scene 14 requires the full-size selected-class sprite from Scene 13.")
-        scene14_player_full_image = scene13_player_full_image
-        scene14_class_data = selected_class_data
-        if not isinstance(scene14_class_data, dict) or not scene14_class_data.get("name"):
+        if scene7_player_full_image is None:
+            raise RuntimeError("Scene 8 requires the full-size selected-class sprite from Scene 7.")
+        scene8_player_full_image = scene7_player_full_image
+        scene8_class_data = selected_class_data
+        if not isinstance(scene8_class_data, dict) or not scene8_class_data.get("name"):
             if isinstance(selected_class, str):
-                scene14_class_name = selected_class.strip().casefold()
-                scene14_class_data = next((entry for entry in CLASSES if entry.get("name", "").casefold() == scene14_class_name), None)
+                scene8_class_name = selected_class.strip().casefold()
+                scene8_class_data = next((entry for entry in CLASSES if entry.get("name", "").casefold() == scene8_class_name), None)
             else:
                 try:
-                    scene14_class_index = int(selected_class)
+                    scene8_class_index = int(selected_class)
                 except (TypeError, ValueError):
-                    scene14_class_index = -1
-                scene14_class_data = CLASSES[scene14_class_index] if 0 <= scene14_class_index < len(CLASSES) else None
-        scene14_class_name = scene14_class_data.get("name", "").strip().upper() if isinstance(scene14_class_data, dict) else ""
-        scene14_weapon_phrase = {
+                    scene8_class_index = -1
+                scene8_class_data = CLASSES[scene8_class_index] if 0 <= scene8_class_index < len(CLASSES) else None
+        scene8_class_name = scene8_class_data.get("name", "").strip().upper() if isinstance(scene8_class_data, dict) else ""
+        scene8_weapon_phrase = {
             "ПАЛАДИН": "свой молот",
             "МАГ": "свой посох",
             "ПЛУТ": "свои клинки",
             "ВОИН": "свой меч",
-        }.get(scene14_class_name, "своё оружие")
+        }.get(scene8_class_name, "своё оружие")
         if player_name and player_name.strip():
-            scene14_player_name = player_name.strip()
+            scene8_player_name = player_name.strip()
         else:
-            scene14_is_fast_route = False
+            scene8_is_fast_route = False
             try:
-                scene14_is_fast_route = bool(fast_travel_active)
+                scene8_is_fast_route = bool(fast_travel_active)
             except NameError:
-                scene14_is_fast_route = False
-            scene14_player_name = "Тапок" if scene14_is_fast_route else "Игрок"
-        scene14_wise_count = 0
-        scene14_wise_removed = False
-        scene14_branch = None
-        scene14_completed = False
-        scene14_screen_black_alpha = 0
-        scene14_load_emotion("base")
+                scene8_is_fast_route = False
+            scene8_player_name = "Тапок" if scene8_is_fast_route else "Игрок"
+        scene8_wise_count = 0
+        scene8_wise_removed = False
+        scene8_branch = None
+        scene8_completed = False
+        scene8_screen_black_alpha = 0
+        scene8_load_emotion("base")
 
         events = [
-            scene14_say("Рассказчик", "Сладкий рулет.."),
-            scene14_say("Рассказчик", "Воистинну изысканое лакомство достойное стола ярлов."),
-            scene14_say("Рассказчик", "Достойны ли вы того, что бы лицезреть его приготовление?"),
-            scene14_say("Рассказчик", "В конце концов, вы обычный смертный, самоназванный искатель приключений.."),
-            scene14_say("Рассказчик", "Ваш взгляд невольно задержался на Динаре."),
-            scene14_say("Рассказчик", "Нет. Тут явно было что-то не так..."),
-            scene14_emotion("base"),
-            scene14_say("Динара", "И чего это ты так уставился ?"),
-            scene14_say("Динара", "Тоже что-ли вдруг захотел украсть рулет?"),
-            scene14_say("Игрок", "Ох.."),
-            scene14_say("Игрок", "С чего бы это?"),
-            scene14_say("Игрок", "Даже в мыслях небыло..."),
-            scene14_say("Динара", "М?..."),
-            scene14_say("Динара", "Вот как"),
-            scene14_emotion("Счастье"),
-            scene14_say("Динара", "Смотри у меня."),
-            scene14_say("Динара", "Если ты всё таки решил стащить мой сладкий рулет"),
-            scene14_say("Динара", "Жить тебе будет не долго!"),
-            scene14_say("Рассказчик", "Вы немного замешкались."),
-            scene14_say("Игрок", "Я.."),
-            scene14_pause(1.0),
-            scene14_say("Игрок", "Динара, на самом деле"),
-            scene14_say("Игрок", "Мне хотелось бы признаться тебе кое в чём."),
-            scene14_emotion("вопрос"),
-            scene14_say("Динара", "Да?"),
-            scene14_say("Динара", "И в чём это?"),
-            scene14_say("Рассказчик", "Кажется всё начало вставать на свои места."),
-            scene14_say("Рассказчик", "Вы робко улыбнулись."),
-            scene14_say("Рассказчик", "За столь короткое время Вы успели привязаться к этому дому,"),
-            scene14_say("Рассказчик", "К хозяйке и.. Как это ни странно — к сладкому рулету."),
-            scene14_say("Рассказчик", "Хоть последний даже ещё не был готов."),
-            scene14_say("Рассказчик", "Вам словно вскружило голову, неизвестные чары завладели вашим разумом..."),
-            scene14_say("Рассказчик", "Порождая в вашей голове лишь один вопрос:"),
-            scene14_say("Рассказчик", "Кто, или... Что было объектом ваших симпатий?"),
-            scene14_choice_event(),
+            scene8_say("Рассказчик", "Сладкий рулет.."),
+            scene8_say("Рассказчик", "Воистинну изысканое лакомство достойное стола ярлов."),
+            scene8_say("Рассказчик", "Достойны ли вы того, что бы лицезреть его приготовление?"),
+            scene8_say("Рассказчик", "В конце концов, вы обычный смертный, самоназванный искатель приключений.."),
+            scene8_say("Рассказчик", "Ваш взгляд невольно задержался на Динаре."),
+            scene8_say("Рассказчик", "Нет. Тут явно было что-то не так..."),
+            scene8_emotion("base"),
+            scene8_say("Динара", "И чего это ты так уставился ?"),
+            scene8_say("Динара", "Тоже что-ли вдруг захотел украсть рулет?"),
+            scene8_say("Игрок", "Ох.."),
+            scene8_say("Игрок", "С чего бы это?"),
+            scene8_say("Игрок", "Даже в мыслях небыло..."),
+            scene8_say("Динара", "М?..."),
+            scene8_say("Динара", "Вот как"),
+            scene8_emotion("Счастье"),
+            scene8_say("Динара", "Смотри у меня."),
+            scene8_say("Динара", "Если ты всё таки решил стащить мой сладкий рулет"),
+            scene8_say("Динара", "Жить тебе будет не долго!"),
+            scene8_say("Рассказчик", "Вы немного замешкались."),
+            scene8_say("Игрок", "Я.."),
+            scene8_pause(1.0),
+            scene8_say("Игрок", "Динара, на самом деле"),
+            scene8_say("Игрок", "Мне хотелось бы признаться тебе кое в чём."),
+            scene8_emotion("вопрос"),
+            scene8_say("Динара", "Да?"),
+            scene8_say("Динара", "И в чём это?"),
+            scene8_say("Рассказчик", "Кажется всё начало вставать на свои места."),
+            scene8_say("Рассказчик", "Вы робко улыбнулись."),
+            scene8_say("Рассказчик", "За столь короткое время Вы успели привязаться к этому дому,"),
+            scene8_say("Рассказчик", "К хозяйке и.. Как это ни странно — к сладкому рулету."),
+            scene8_say("Рассказчик", "Хоть последний даже ещё не был готов."),
+            scene8_say("Рассказчик", "Вам словно вскружило голову, неизвестные чары завладели вашим разумом..."),
+            scene8_say("Рассказчик", "Порождая в вашей голове лишь один вопрос:"),
+            scene8_say("Рассказчик", "Кто, или... Что было объектом ваших симпатий?"),
+            scene8_choice_event(),
         ]
-        scene14_set_events(events)
-        print("[EVT005] Scene 14 started; full-size class sprite and literal Dinara emotion files enabled.")
+        scene8_set_events(events)
+        print("[EVT005] Scene 8 started; full-size class sprite and literal Dinara emotion files enabled.")
 
-    def scene14_start_wise_sequence(second_time):
+    def scene8_start_wise_sequence(second_time):
         first = [
-            scene14_say("Рассказчик", "Да, это очень смешно."),
-            scene14_say("Рассказчик", "Над этой шуткой, смеялись уже тысячи лет назад."),
-            scene14_say("Рассказчик", "И вы, как это ни странно, решили последовать их примеру."),
-            scene14_say("Рассказчик", "Можете гордиться собой."),
-            scene14_say("Рассказчик", "Вы превосходны."),
-            scene14_say("Рассказчик", "Тем не менее, вам всё ещё предстоит сделать выбор..."),
-            scene14_say("Рассказчик", "Ну кто, кто же в действительности достоин вашего сердца?"),
-            scene14_choice_event(),
+            scene8_say("Рассказчик", "Да, это очень смешно."),
+            scene8_say("Рассказчик", "Над этой шуткой, смеялись уже тысячи лет назад."),
+            scene8_say("Рассказчик", "И вы, как это ни странно, решили последовать их примеру."),
+            scene8_say("Рассказчик", "Можете гордиться собой."),
+            scene8_say("Рассказчик", "Вы превосходны."),
+            scene8_say("Рассказчик", "Тем не менее, вам всё ещё предстоит сделать выбор..."),
+            scene8_say("Рассказчик", "Ну кто, кто же в действительности достоин вашего сердца?"),
+            scene8_choice_event(),
         ]
         second = [
-            scene14_say("Рассказчик", "Вас всё ещё забавляла эта шутка."),
-            scene14_say("Рассказчик", "Казалось, вы могли бы наслаждаться ей часами.."),
-            scene14_say("Рассказчик", "Непревзойдённая классика.."),
-            scene14_say("Рассказчик", "Что ж, насладитесь вашим выбором"),
-            scene14_say("Рассказчик", "Ближайший час вам предстоит этим заниматься."),
-            scene14_say("Рассказчик", "Наслаждайтесь."),
-            scene14_say("Игрок", "Что я наделал.."),
-            scene14_timer_event(3600.0),
-            scene14_say("Рассказчик", "Вы вдоволь насладились шуткой."),
-            scene14_say("Рассказчик", "Теперь вам предстояло сделать более осознанный выбор."),
-            scene14_choice_event(),
+            scene8_say("Рассказчик", "Вас всё ещё забавляла эта шутка."),
+            scene8_say("Рассказчик", "Казалось, вы могли бы наслаждаться ей часами.."),
+            scene8_say("Рассказчик", "Непревзойдённая классика.."),
+            scene8_say("Рассказчик", "Что ж, насладитесь вашим выбором"),
+            scene8_say("Рассказчик", "Ближайший час вам предстоит этим заниматься."),
+            scene8_say("Рассказчик", "Наслаждайтесь."),
+            scene8_say("Игрок", "Что я наделал.."),
+            scene8_timer_event(3600.0),
+            scene8_say("Рассказчик", "Вы вдоволь насладились шуткой."),
+            scene8_say("Рассказчик", "Теперь вам предстояло сделать более осознанный выбор."),
+            scene8_choice_event(),
         ]
-        scene14_set_events(second if second_time else first)
+        scene8_set_events(second if second_time else first)
 
-    def begin_scene14_branch(choice_index):
-        nonlocal scene14_branch
-        scene14_branch = ("RR", "SR", "PG")[int(choice_index)]
-        p = scene14_player_name or player_name or "Игрок"
-        if scene14_branch == "RR":
+    def begin_scene8_branch(choice_index):
+        nonlocal scene8_branch
+        scene8_branch = ("RR", "SR", "PG")[int(choice_index)]
+        p = scene8_player_name or player_name or "Игрок"
+        if scene8_branch == "RR":
             events = [
-                scene14_say("Рассказчик", "Немного поразмыслив, вы сделали свой выбор."),
-                scene14_say("Рассказчик", "Всё ваше естество трепетало только от одной мысли.."),
-                scene14_say("Рассказчик", "Динара.."),
-                scene14_say("Рассказчик", "Буквально ещё вчера вы были никем друг для друга"),
-                scene14_say("Рассказчик", "А сейчас.."),
-                scene14_emotion("вопрос"),
-                scene14_say("Динара", "Эй ты в порядке?"),
-                scene14_pause(0.8),
-                scene14_say("Динара", "Ау..?"),
-                scene14_say("Рассказчик", "Наконец, вы собрали всю свою волю в кулак."),
-                scene14_say("Рассказчик", "Пора признаться ей в своих чувствах!"),
-                scene14_say("Игрок", "Всё в порядке"),
-                scene14_say("Игрок", "Просто.."),
-                scene14_pause(0.8),
-                scene14_say("Игрок", "Ты мне нравишься!"),
-                scene14_say("Рассказчик", "Смущённый, вы опустили взгляд на пол."),
-                scene14_fade("close", 0.9),
-                scene14_pause(1.1),
-                scene14_say("Динара", "Вот значит как.."),
-                scene14_say("Динара", "Знаешь, " + p),
-                scene14_say("Динара", "Хоть ты и.. своеобразный"),
-                scene14_say("Динара", "Но ты мне тоже нравишься."),
-                scene14_say("Рассказчик", "Вы подняли свой взгляд."),
-                scene14_fade("open", 0.9),
-                scene14_say("Рассказчик", "Девушка смотрела вам в лицо"),
-                scene14_say("Рассказчик", "Не скрывая своей улыбки."),
-                scene14_say("Рассказчик", "Если бы ваше сердце можно было бы назвать крепостью"),
-                scene14_say("Рассказчик", "То оно храбро пало под натиском только одного её взгляда.."),
-                scene14_say("Рассказчик", "Вы почувствовали, как Динара осторожно взяла вас за руки."),
-                scene14_say("Динара", "Пойдём, " + p),
-                scene14_pause(0.8),
-                scene14_say("Динара", "Мы можем узнать друг друга лучше"),
-                scene14_say("Динара", "Пока готовим сладкий рулет!"),
-                scene14_say("Рассказчик", "Вы согласно кивнули и послушно последовали за девушкой."),
-                scene14_say("Рассказчик", "Вашему счастью не было предела!"),
-                scene14_say("Рассказчик", "Вы встали рядом с девушкой и принялись с трепетом в сердце наблюдать."),
-                scene14_pause(1.0),
-                scene14_say("Рассказчик", "Ох.. Как же она умело управляется с этим тестом!"),
+                scene8_say("Рассказчик", "Немного поразмыслив, вы сделали свой выбор."),
+                scene8_say("Рассказчик", "Всё ваше естество трепетало только от одной мысли.."),
+                scene8_say("Рассказчик", "Динара.."),
+                scene8_say("Рассказчик", "Буквально ещё вчера вы были никем друг для друга"),
+                scene8_say("Рассказчик", "А сейчас.."),
+                scene8_emotion("вопрос"),
+                scene8_say("Динара", "Эй ты в порядке?"),
+                scene8_pause(0.8),
+                scene8_say("Динара", "Ау..?"),
+                scene8_say("Рассказчик", "Наконец, вы собрали всю свою волю в кулак."),
+                scene8_say("Рассказчик", "Пора признаться ей в своих чувствах!"),
+                scene8_say("Игрок", "Всё в порядке"),
+                scene8_say("Игрок", "Просто.."),
+                scene8_pause(0.8),
+                scene8_say("Игрок", "Ты мне нравишься!"),
+                scene8_say("Рассказчик", "Смущённый, вы опустили взгляд на пол."),
+                scene8_fade("close", 0.9),
+                scene8_pause(1.1),
+                scene8_say("Динара", "Вот значит как.."),
+                scene8_say("Динара", "Знаешь, " + p),
+                scene8_say("Динара", "Хоть ты и.. своеобразный"),
+                scene8_say("Динара", "Но ты мне тоже нравишься."),
+                scene8_say("Рассказчик", "Вы подняли свой взгляд."),
+                scene8_fade("open", 0.9),
+                scene8_say("Рассказчик", "Девушка смотрела вам в лицо"),
+                scene8_say("Рассказчик", "Не скрывая своей улыбки."),
+                scene8_say("Рассказчик", "Если бы ваше сердце можно было бы назвать крепостью"),
+                scene8_say("Рассказчик", "То оно храбро пало под натиском только одного её взгляда.."),
+                scene8_say("Рассказчик", "Вы почувствовали, как Динара осторожно взяла вас за руки."),
+                scene8_say("Динара", "Пойдём, " + p),
+                scene8_pause(0.8),
+                scene8_say("Динара", "Мы можем узнать друг друга лучше"),
+                scene8_say("Динара", "Пока готовим сладкий рулет!"),
+                scene8_say("Рассказчик", "Вы согласно кивнули и послушно последовали за девушкой."),
+                scene8_say("Рассказчик", "Вашему счастью не было предела!"),
+                scene8_say("Рассказчик", "Вы встали рядом с девушкой и принялись с трепетом в сердце наблюдать."),
+                scene8_pause(1.0),
+                scene8_say("Рассказчик", "Ох.. Как же она умело управляется с этим тестом!"),
             ]
-        elif scene14_branch == "SR":
+        elif scene8_branch == "SR":
             events = [
-                scene14_say("Рассказчик", "На самом деле выбор был очевиден."),
-                scene14_say("Рассказчик", "Всё ваше естество трепетало только от одной мысли.."),
-                scene14_say("Рассказчик", "Сладкий рулет.."),
-                scene14_say("Рассказчик", "Ещё вчера, этот шедевр кулинарии не имел ни малейшего значения для вас"),
-                scene14_say("Рассказчик", "А уже сегодня, вы вполне были готовы отдать за него жизнь."),
-                scene14_emotion("вопрос"),
-                scene14_say("Динара", "Эй ты в порядке?"),
-                scene14_pause(0.8),
-                scene14_say("Динара", "Ау..?"),
-                scene14_say("Рассказчик", "Наконец, вы собрали всю свою волю в кулак."),
-                scene14_say("Рассказчик", "Пора было выразить ей свои чувства по отношению к сладкому рулету!"),
-                scene14_say("Игрок", "А?"),
-                scene14_say("Игрок", "Да, всё в порядке."),
-                scene14_say("Игрок", "Просто хотел сказать, что"),
-                scene14_say("Игрок", "Никогда в своей жизни, я не видел ничего прекраснее, чем.."),
-                scene14_pause(0.8),
-                scene14_say("Рассказчик", "Девушка молча смотрела на вас с нескрываемым интересом."),
-                scene14_say("Игрок", "Динара"),
-                scene14_say("Игрок", "Я люблю сладкий рулет!"),
-                scene14_say("Рассказчик", "Смущённый, вы опустили взгляд на пол."),
-                scene14_fade("close", 0.9),
-                scene14_pause(1.1),
-                scene14_say("Динара", "Вот значит как.."),
-                scene14_pause(0.8),
-                scene14_emotion("смущение"),
-                scene14_say("Динара", "Видимо эти гоблины хорошенько ударили тебя по голове.."),
-                scene14_say("Рассказчик", "Перепачканные, липкие руки девушки касаются вашего лица."),
-                scene14_say("Рассказчик", "Вы подняли свой взгляд."),
-                scene14_fade("open", 0.9),
-                scene14_say("Рассказчик", "Динара, с нескрываемой усмешкой, смотрела на вас."),
-                scene14_emotion("Счастье"),
-                scene14_say("Динара", "Да.."),
-                scene14_pause(0.8),
-                scene14_say("Динара", "Взгляд конечно.."),
-                scene14_say("Динара", "Пришибленный.."),
-                scene14_say("Динара", "Может тебе стоит немного отдохнуть?"),
-                scene14_say("Игрок", "Нет, я в порядке"),
-                scene14_say("Игрок", "Поверь я не повредился рассудком."),
-                scene14_say("Игрок", "Просто.."),
-                scene14_say("Игрок", "Мне вдруг стало ясно"),
-                scene14_say("Игрок", "Что я не смогу больше жить без сладкого рулета"),
-                scene14_say("Рассказчик", "И в это мгновение вас одолел страх:"),
-                scene14_say("Рассказчик", "А что если.."),
-                scene14_say("Рассказчик", "Если она подумает..."),
-                scene14_pause(),
-                scene14_say("Рассказчик", "что вы один из них, негодяев и воров сладкого рулета?"),
-                scene14_say("Рассказчик", "Что если Динара выгонит вас, только подумав об этом?"),
-                scene14_say("Рассказчик", "Нет.."),
-                scene14_say("Рассказчик", "Вы не могли допустить этого!"),
-                scene14_pause(0.8),
-                scene14_say("Рассказчик", "Девушка всё ещё озадаченно смотрела на вас."),
-                scene14_say("Игрок", "Динара!"),
-                scene14_say("Игрок", "Не подумай!"),
-                scene14_say("Игрок", "Я не один из них!"),
-                scene14_say("Игрок", "Я не собираюсь воровать твой сладкий рулет!"),
-                scene14_say("Рассказчик", "Вам было сложно прочитать эмоции девушки, но одно вы могли понять наверняка:"),
-                scene14_say("Рассказчик", "Кажется, она поняла вас. По крайней мере поняла так, как могла это понять."),
-                scene14_say("Рассказчик", "На её лице явно читалось небольшое разочарование после ваших слов."),
-                scene14_emotion("Счастье"),
-                scene14_say("Динара", "Пойдём " + p),
-                scene14_say("Динара", "Я наведу целебного отвара."),
-                scene14_say("Динара", "Надеюсь, ты скоро придёшь в себя."),
-                scene14_say("Рассказчик", "Вы согласно кивнули и послушно последовали за девушкой."),
-                scene14_say("Рассказчик", "Ваш разум был занят мыслями о сладком рулете."),
-                scene14_say("Рассказчик", "Вы с нескрываемым интересом наблюдали за Динарой"),
-                scene14_say("Рассказчик", "В то время, пока она придавала тесту необходимую форму.."),
-                scene14_pause(1.0),
-                scene14_say("Рассказчик", "Воистину, этот сладкий рулет обещал стать отменным."),
+                scene8_say("Рассказчик", "На самом деле выбор был очевиден."),
+                scene8_say("Рассказчик", "Всё ваше естество трепетало только от одной мысли.."),
+                scene8_say("Рассказчик", "Сладкий рулет.."),
+                scene8_say("Рассказчик", "Ещё вчера, этот шедевр кулинарии не имел ни малейшего значения для вас"),
+                scene8_say("Рассказчик", "А уже сегодня, вы вполне были готовы отдать за него жизнь."),
+                scene8_emotion("вопрос"),
+                scene8_say("Динара", "Эй ты в порядке?"),
+                scene8_pause(0.8),
+                scene8_say("Динара", "Ау..?"),
+                scene8_say("Рассказчик", "Наконец, вы собрали всю свою волю в кулак."),
+                scene8_say("Рассказчик", "Пора было выразить ей свои чувства по отношению к сладкому рулету!"),
+                scene8_say("Игрок", "А?"),
+                scene8_say("Игрок", "Да, всё в порядке."),
+                scene8_say("Игрок", "Просто хотел сказать, что"),
+                scene8_say("Игрок", "Никогда в своей жизни, я не видел ничего прекраснее, чем.."),
+                scene8_pause(0.8),
+                scene8_say("Рассказчик", "Девушка молча смотрела на вас с нескрываемым интересом."),
+                scene8_say("Игрок", "Динара"),
+                scene8_say("Игрок", "Я люблю сладкий рулет!"),
+                scene8_say("Рассказчик", "Смущённый, вы опустили взгляд на пол."),
+                scene8_fade("close", 0.9),
+                scene8_pause(1.1),
+                scene8_say("Динара", "Вот значит как.."),
+                scene8_pause(0.8),
+                scene8_emotion("смущение"),
+                scene8_say("Динара", "Видимо эти гоблины хорошенько ударили тебя по голове.."),
+                scene8_say("Рассказчик", "Перепачканные, липкие руки девушки касаются вашего лица."),
+                scene8_say("Рассказчик", "Вы подняли свой взгляд."),
+                scene8_fade("open", 0.9),
+                scene8_say("Рассказчик", "Динара, с нескрываемой усмешкой, смотрела на вас."),
+                scene8_emotion("Счастье"),
+                scene8_say("Динара", "Да.."),
+                scene8_pause(0.8),
+                scene8_say("Динара", "Взгляд конечно.."),
+                scene8_say("Динара", "Пришибленный.."),
+                scene8_say("Динара", "Может тебе стоит немного отдохнуть?"),
+                scene8_say("Игрок", "Нет, я в порядке"),
+                scene8_say("Игрок", "Поверь я не повредился рассудком."),
+                scene8_say("Игрок", "Просто.."),
+                scene8_say("Игрок", "Мне вдруг стало ясно"),
+                scene8_say("Игрок", "Что я не смогу больше жить без сладкого рулета"),
+                scene8_say("Рассказчик", "И в это мгновение вас одолел страх:"),
+                scene8_say("Рассказчик", "А что если.."),
+                scene8_say("Рассказчик", "Если она подумает..."),
+                scene8_pause(),
+                scene8_say("Рассказчик", "что вы один из них, негодяев и воров сладкого рулета?"),
+                scene8_say("Рассказчик", "Что если Динара выгонит вас, только подумав об этом?"),
+                scene8_say("Рассказчик", "Нет.."),
+                scene8_say("Рассказчик", "Вы не могли допустить этого!"),
+                scene8_pause(0.8),
+                scene8_say("Рассказчик", "Девушка всё ещё озадаченно смотрела на вас."),
+                scene8_say("Игрок", "Динара!"),
+                scene8_say("Игрок", "Не подумай!"),
+                scene8_say("Игрок", "Я не один из них!"),
+                scene8_say("Игрок", "Я не собираюсь воровать твой сладкий рулет!"),
+                scene8_say("Рассказчик", "Вам было сложно прочитать эмоции девушки, но одно вы могли понять наверняка:"),
+                scene8_say("Рассказчик", "Кажется, она поняла вас. По крайней мере поняла так, как могла это понять."),
+                scene8_say("Рассказчик", "На её лице явно читалось небольшое разочарование после ваших слов."),
+                scene8_emotion("Счастье"),
+                scene8_say("Динара", "Пойдём " + p),
+                scene8_say("Динара", "Я наведу целебного отвара."),
+                scene8_say("Динара", "Надеюсь, ты скоро придёшь в себя."),
+                scene8_say("Рассказчик", "Вы согласно кивнули и послушно последовали за девушкой."),
+                scene8_say("Рассказчик", "Ваш разум был занят мыслями о сладком рулете."),
+                scene8_say("Рассказчик", "Вы с нескрываемым интересом наблюдали за Динарой"),
+                scene8_say("Рассказчик", "В то время, пока она придавала тесту необходимую форму.."),
+                scene8_pause(1.0),
+                scene8_say("Рассказчик", "Воистину, этот сладкий рулет обещал стать отменным."),
             ]
         else:
             events = [
-                scene14_say("Рассказчик", "Выбор был сделан."),
-                scene14_say("Рассказчик", "Всё оказалось предельно просто.."),
-                scene14_say("Рассказчик", "Вы."),
-                scene14_say("Рассказчик", "Всё это время подсознательно ваши мысли были обращенны к вашей же собственной персоне."),
-                scene14_say("Рассказчик", "Буквально вчера ВЫ не имели ни малейшего значения для самого СЕБЯ"),
-                scene14_say("Рассказчик", "А уже сегодня.. Сегодня, вы понастоящему раскрыли собственную ценность."),
-                scene14_emotion("вопрос"),
-                scene14_say("Динара", "Эй ты в порядке?"),
-                scene14_pause(0.8),
-                scene14_say("Динара", "Ау..?"),
-                scene14_say("Рассказчик", "Наконец, придя в себя"),
-                scene14_say("Рассказчик", "Вы сфокусировали свой взгляд на девушке."),
-                scene14_say("Рассказчик", "Вы были спокойны. Ваши плечи расправленны, а взгляд был ясен."),
-                scene14_say("Игрок", "Всё в порядке, Динара"),
-                scene14_say("Динара", "Так.."),
-                scene14_say("Динара", "Ты так будешь пялиться на меня как безумец?"),
-                scene14_say("Игрок", "Я лишь хотел сказать о том,"),
-                scene14_say("Игрок", "Что кажется понял."),
-                scene14_say("Игрок", "Я понял, что смущало меня всё это время."),
-                scene14_say("Игрок", "Динара.."),
-                scene14_say("Динара", "Ну не томи.."),
-                scene14_say("Динара", "Говори уже, что у тебя на уме."),
-                scene14_say("Игрок", "Динара."),
-                scene14_say("Игрок", "Признаюсь, всё это время мне казалось, что я влюбился в тебя"),
-                scene14_say("Игрок", "Но на самом деле, после этого боя.."),
-                scene14_say("Игрок", "Я наконец то смог осознать, что полюбил самого себя.."),
-                scene14_pause(0.8),
-                scene14_say("Игрок", "Самого себя"),
-                scene14_pause(),
-                scene14_say("Игрок", "Понимаешь? Не тебя."),
-                scene14_fade("close", 0.9),
-                scene14_pause(1.1),
-                scene14_emotion("вопрос"),
-                scene14_say("Динара", "Да я.."),
-                scene14_say("Динара", "Я даже как-то.."),
-                scene14_pause(),
-                scene14_say("Динара", "Не сомневалась в этом"),
-                scene14_say("Динара", "Ты же особенный как ни как..."),
-                scene14_say("Динара", "Чего с тебя взять то."),
-                scene14_fade("open", 0.9),
-                scene14_say("Рассказчик", "Вы не были разочарованны её ответом.."),
-                scene14_say("Рассказчик", "В конце концов, её ответ не имел для ВАС никакого значения."),
-                scene14_say("Рассказчик", "Девушка стояла перед вами, и кажется"),
-                scene14_say("Рассказчик", "На её лице читалось разочарование с нескрываемой виной.."),
-                scene14_say("Рассказчик", "На секунду, вам показалось, что так и должно быть!"),
-                scene14_say("Рассказчик", "Пусть она."),
-                scene14_say("Рассказчик", "Пусть это она чувствует себя виновной за то, что не поддержала ВАС."),
-                scene14_say("Рассказчик", "Вы довольно ухмыльнулись."),
-                scene14_say("Игрок", "Динара!"),
-                scene14_say("Игрок", "Я не эгоист"),
-                scene14_say("Игрок", "Ты, действительно хороша, но я.."),
-                scene14_say("Игрок", "Но Я всё же лучше!"),
-                scene14_pause(0.8),
-                scene14_say("Игрок", "Пойдём. Сладкий рулет сам себя не приготовит."),
-                scene14_say("Рассказчик", "Вы поменялись ролями, и теперь уже Динара явно была в ступоре после ваших слов."),
-                scene14_say("Рассказчик", "Взяв девушку за руку, вы повели её за собой в сторону стола, где вашу пару ожидало тесто."),
-                scene14_say("Рассказчик", "Поздравляю."),
-                scene14_say("Рассказчик", "Вы полюбили себя, и теперь можете гордиться собой."),
-                scene14_say("Рассказчик", "Вы молча наблюдали за девушкой.."),
-                scene14_say("Рассказчик", "Ваш разум был занят самоублажением, и вас это вполне устраивало."),
-                scene14_say("Рассказчик", "Нет, девушка несомненно была хороша, но вот вы.."),
-                scene14_say("Рассказчик", "Вы — само совершенство!"),
-                scene14_pause(1.0),
-                scene14_say("Рассказчик", "В какой-то момент Динара заметно поникла, и вы сразу это заметили."),
-                scene14_say("Рассказчик", "Ну и пусть."),
-                scene14_say("Рассказчик", "Сама в этом виновата."),
+                scene8_say("Рассказчик", "Выбор был сделан."),
+                scene8_say("Рассказчик", "Всё оказалось предельно просто.."),
+                scene8_say("Рассказчик", "Вы."),
+                scene8_say("Рассказчик", "Всё это время подсознательно ваши мысли были обращенны к вашей же собственной персоне."),
+                scene8_say("Рассказчик", "Буквально вчера ВЫ не имели ни малейшего значения для самого СЕБЯ"),
+                scene8_say("Рассказчик", "А уже сегодня.. Сегодня, вы понастоящему раскрыли собственную ценность."),
+                scene8_emotion("вопрос"),
+                scene8_say("Динара", "Эй ты в порядке?"),
+                scene8_pause(0.8),
+                scene8_say("Динара", "Ау..?"),
+                scene8_say("Рассказчик", "Наконец, придя в себя"),
+                scene8_say("Рассказчик", "Вы сфокусировали свой взгляд на девушке."),
+                scene8_say("Рассказчик", "Вы были спокойны. Ваши плечи расправленны, а взгляд был ясен."),
+                scene8_say("Игрок", "Всё в порядке, Динара"),
+                scene8_say("Динара", "Так.."),
+                scene8_say("Динара", "Ты так будешь пялиться на меня как безумец?"),
+                scene8_say("Игрок", "Я лишь хотел сказать о том,"),
+                scene8_say("Игрок", "Что кажется понял."),
+                scene8_say("Игрок", "Я понял, что смущало меня всё это время."),
+                scene8_say("Игрок", "Динара.."),
+                scene8_say("Динара", "Ну не томи.."),
+                scene8_say("Динара", "Говори уже, что у тебя на уме."),
+                scene8_say("Игрок", "Динара."),
+                scene8_say("Игрок", "Признаюсь, всё это время мне казалось, что я влюбился в тебя"),
+                scene8_say("Игрок", "Но на самом деле, после этого боя.."),
+                scene8_say("Игрок", "Я наконец то смог осознать, что полюбил самого себя.."),
+                scene8_pause(0.8),
+                scene8_say("Игрок", "Самого себя"),
+                scene8_pause(),
+                scene8_say("Игрок", "Понимаешь? Не тебя."),
+                scene8_fade("close", 0.9),
+                scene8_pause(1.1),
+                scene8_emotion("вопрос"),
+                scene8_say("Динара", "Да я.."),
+                scene8_say("Динара", "Я даже как-то.."),
+                scene8_pause(),
+                scene8_say("Динара", "Не сомневалась в этом"),
+                scene8_say("Динара", "Ты же особенный как ни как..."),
+                scene8_say("Динара", "Чего с тебя взять то."),
+                scene8_fade("open", 0.9),
+                scene8_say("Рассказчик", "Вы не были разочарованны её ответом.."),
+                scene8_say("Рассказчик", "В конце концов, её ответ не имел для ВАС никакого значения."),
+                scene8_say("Рассказчик", "Девушка стояла перед вами, и кажется"),
+                scene8_say("Рассказчик", "На её лице читалось разочарование с нескрываемой виной.."),
+                scene8_say("Рассказчик", "На секунду, вам показалось, что так и должно быть!"),
+                scene8_say("Рассказчик", "Пусть она."),
+                scene8_say("Рассказчик", "Пусть это она чувствует себя виновной за то, что не поддержала ВАС."),
+                scene8_say("Рассказчик", "Вы довольно ухмыльнулись."),
+                scene8_say("Игрок", "Динара!"),
+                scene8_say("Игрок", "Я не эгоист"),
+                scene8_say("Игрок", "Ты, действительно хороша, но я.."),
+                scene8_say("Игрок", "Но Я всё же лучше!"),
+                scene8_pause(0.8),
+                scene8_say("Игрок", "Пойдём. Сладкий рулет сам себя не приготовит."),
+                scene8_say("Рассказчик", "Вы поменялись ролями, и теперь уже Динара явно была в ступоре после ваших слов."),
+                scene8_say("Рассказчик", "Взяв девушку за руку, вы повели её за собой в сторону стола, где вашу пару ожидало тесто."),
+                scene8_say("Рассказчик", "Поздравляю."),
+                scene8_say("Рассказчик", "Вы полюбили себя, и теперь можете гордиться собой."),
+                scene8_say("Рассказчик", "Вы молча наблюдали за девушкой.."),
+                scene8_say("Рассказчик", "Ваш разум был занят самоублажением, и вас это вполне устраивало."),
+                scene8_say("Рассказчик", "Нет, девушка несомненно была хороша, но вот вы.."),
+                scene8_say("Рассказчик", "Вы — само совершенство!"),
+                scene8_pause(1.0),
+                scene8_say("Рассказчик", "В какой-то момент Динара заметно поникла, и вы сразу это заметили."),
+                scene8_say("Рассказчик", "Ну и пусть."),
+                scene8_say("Рассказчик", "Сама в этом виновата."),
             ]
 
         events.extend([
-            scene14_say("Рассказчик", "Яростные звуки со стороны комнаты."),
-            scene14_emotion("вопрос"),
-            scene14_say("Динара", scene14_player_name + ", ты же не забыл запереть дверь на засов?"),
+            scene8_say("Рассказчик", "Яростные звуки со стороны комнаты."),
+            scene8_emotion("вопрос"),
+            scene8_say("Динара", scene8_player_name + ", ты же не забыл запереть дверь на засов?"),
         ])
-        if scene14_branch == "RR":
+        if scene8_branch == "RR":
             events.extend([
-                scene14_say("Игрок", "Ой.."),
-                scene14_say("Рассказчик", "Вы мысленно бранили себя за эту оплошность."),
-                scene14_say("Рассказчик", "Как же так.."),
-                scene14_say("Рассказчик", "Как вы могли допустить такое?"),
-                scene14_say("Рассказчик", "Из-за вашей собственной невнимательности"),
-                scene14_say("Рассказчик", "Динара была под угрозой!"),
+                scene8_say("Игрок", "Ой.."),
+                scene8_say("Рассказчик", "Вы мысленно бранили себя за эту оплошность."),
+                scene8_say("Рассказчик", "Как же так.."),
+                scene8_say("Рассказчик", "Как вы могли допустить такое?"),
+                scene8_say("Рассказчик", "Из-за вашей собственной невнимательности"),
+                scene8_say("Рассказчик", "Динара была под угрозой!"),
             ])
-        elif scene14_branch == "SR":
+        elif scene8_branch == "SR":
             events.extend([
-                scene14_say("Рассказчик", "Вы бранили себя вслух за эту оплошность."),
-                scene14_say("Рассказчик", "Как же вы могли забыть закрыть дверь?"),
-                scene14_say("Рассказчик", "Сладкий рулет теперь находился под угрозой"),
-                scene14_say("Рассказчик", "Из-за вашей собственной невнимательности!"),
-                scene14_say("Рассказчик", "Нет. Вы не могли допустить, чтобы кто-то похитил сладкий рулет."),
+                scene8_say("Рассказчик", "Вы бранили себя вслух за эту оплошность."),
+                scene8_say("Рассказчик", "Как же вы могли забыть закрыть дверь?"),
+                scene8_say("Рассказчик", "Сладкий рулет теперь находился под угрозой"),
+                scene8_say("Рассказчик", "Из-за вашей собственной невнимательности!"),
+                scene8_say("Рассказчик", "Нет. Вы не могли допустить, чтобы кто-то похитил сладкий рулет."),
             ])
         else:
             events.extend([
-                scene14_say("Рассказчик", "Вы даже не подумали бранить себя за эту оплошность."),
-                scene14_say("Рассказчик", "Вашей жизни угрожали какие-то оборванцы."),
-                scene14_say("Рассказчик", "Глупцы."),
-                scene14_say("Рассказчик", "Они ещё пожалеют, что решили напасть."),
-                scene14_say("Рассказчик", "Ваш разум был чист, плечи расправленны, а взгляд зорким."),
-                scene14_say("Рассказчик", "Покрепче обхватив " + ("ладонями " if scene14_class_name == "ПЛУТ" else "ладонью ") + scene14_weapon_phrase + ", вы стали готовиться к обороне."),
+                scene8_say("Рассказчик", "Вы даже не подумали бранить себя за эту оплошность."),
+                scene8_say("Рассказчик", "Вашей жизни угрожали какие-то оборванцы."),
+                scene8_say("Рассказчик", "Глупцы."),
+                scene8_say("Рассказчик", "Они ещё пожалеют, что решили напасть."),
+                scene8_say("Рассказчик", "Ваш разум был чист, плечи расправленны, а взгляд зорким."),
+                scene8_say("Рассказчик", "Покрепче обхватив " + ("ладонями " if scene8_class_name == "ПЛУТ" else "ладонью ") + scene8_weapon_phrase + ", вы стали готовиться к обороне."),
             ])
-        scene14_prepare_enemy_visuals()
+        scene8_prepare_enemy_visuals()
         events.extend([
             # Three regular raiders arrive one by one; the leader arrives last.
-            scene14_spawn_enemy(0, 0.72),
-            scene14_spawn_enemy(1, 0.72),
-            scene14_spawn_enemy(2, 0.72),
-            scene14_spawn_enemy(3, 0.88),
-            scene14_say("Рассказчик", "Грязные, зловонные варвары-разбойники!"),
-            scene14_say("Рассказчик", "Среди них выделялся лидер!"),
-            scene14_say("Рассказчик", "Огромный, самый грязный и бородатый."),
-            scene14_say("Рассказчик", "Кажется, все уже прекрасно понимали что сейчас будет происходить."),
-            scene14_say("Варвар 1", "Мы отберём ваш сладкий рулет!"),
-            scene14_say("Варвар 2", "Рулет.. РУЛЕТ!"),
-            scene14_say("Варвар 3", "Этот сладкий рулет будет нашим!"),
-            scene14_say("Варвар 3", "ГРАБЬ! НАСИЛУЙ! ЖГИ!"),
-            scene14_say("Варвар 2", "МЫ ЗАБЕРЁМ ЕГО!"),
-            scene14_say("Динара", "Вы не получите мой сладкий рулет!"),
-            scene14_say("Динара", "Он даже ещё не готов!"),
-            scene14_say("Динара", "Выметайтесь из моего дома!"),
-            scene14_say("Динара", "(игрок) разберись с ними!"),
-            scene14_say("Лидер варваров", "Ахахаха"),
-            scene14_say("Лидер варваров", "Присоединяйся ко мне, (герой) и вместе мы будем похищать сладкие рулеты вместе как отец и сын"),
-            scene14_say("Лидер варваров", "Сладкий рулет будет нашим, или будет уничтожен!"),
+            scene8_spawn_enemy(0, 0.72),
+            scene8_spawn_enemy(1, 0.72),
+            scene8_spawn_enemy(2, 0.72),
+            scene8_spawn_enemy(3, 0.88),
+            scene8_say("Рассказчик", "Грязные, зловонные варвары-разбойники!"),
+            scene8_say("Рассказчик", "Среди них выделялся лидер!"),
+            scene8_say("Рассказчик", "Огромный, самый грязный и бородатый."),
+            scene8_say("Рассказчик", "Кажется, все уже прекрасно понимали что сейчас будет происходить."),
+            scene8_say("Варвар 1", "Мы отберём ваш сладкий рулет!"),
+            scene8_say("Варвар 2", "Рулет.. РУЛЕТ!"),
+            scene8_say("Варвар 3", "Этот сладкий рулет будет нашим!"),
+            scene8_say("Варвар 3", "ГРАБЬ! НАСИЛУЙ! ЖГИ!"),
+            scene8_say("Варвар 2", "МЫ ЗАБЕРЁМ ЕГО!"),
+            scene8_say("Динара", "Вы не получите мой сладкий рулет!"),
+            scene8_say("Динара", "Он даже ещё не готов!"),
+            scene8_say("Динара", "Выметайтесь из моего дома!"),
+            scene8_say("Динара", "(игрок) разберись с ними!"),
+            scene8_say("Лидер варваров", "Ахахаха"),
+            scene8_say("Лидер варваров", "Присоединяйся ко мне, (герой) и вместе мы будем похищать сладкие рулеты вместе как отец и сын"),
+            scene8_say("Лидер варваров", "Сладкий рулет будет нашим, или будет уничтожен!"),
             {"kind": "end"},
         ])
-        scene14_set_events(events)
-        print("[EVT005] Scene 14 branch selected:", scene14_branch)
+        scene8_set_events(events)
+        print("[EVT005] Scene 8 branch selected:", scene8_branch)
 
-    def scene14_choose(choice_index):
-        nonlocal scene14_wise_count, scene14_wise_removed
-        if scene14_wise_removed:
+    def scene8_choose(choice_index):
+        nonlocal scene8_wise_count, scene8_wise_removed
+        if scene8_wise_removed:
             if not 0 <= int(choice_index) < 3:
                 return
-            begin_scene14_branch(int(choice_index))
+            begin_scene8_branch(int(choice_index))
             return
         if int(choice_index) == 3:
-            if scene14_wise_count == 0:
-                scene14_wise_count = 1
-                scene14_start_wise_sequence(False)
+            if scene8_wise_count == 0:
+                scene8_wise_count = 1
+                scene8_start_wise_sequence(False)
             else:
-                scene14_wise_count = 2
-                scene14_wise_removed = True
-                scene14_start_wise_sequence(True)
+                scene8_wise_count = 2
+                scene8_wise_removed = True
+                scene8_start_wise_sequence(True)
             return
         if 0 <= int(choice_index) < 3:
-            begin_scene14_branch(int(choice_index))
+            begin_scene8_branch(int(choice_index))
 
-    def advance_scene14():
-        nonlocal scene14_elapsed, scene14_event_index
-        if stage != "scene14_dialogue" or scene14_current_line is None:
+    def advance_scene8():
+        nonlocal scene8_elapsed, scene8_event_index
+        if stage != "scene8_dialogue" or scene8_current_line is None:
             return
-        text = scene14_current_line["text"]
-        if visible_character_count(text, scene14_elapsed) < len(text):
-            scene14_elapsed = text_duration(text) + 1.0
+        text = scene8_current_line["text"]
+        if visible_character_count(text, scene8_elapsed) < len(text):
+            scene8_elapsed = text_duration(text) + 1.0
             return
-        scene14_event_index += 1
-        scene14_enter_next_event()
+        scene8_event_index += 1
+        scene8_enter_next_event()
 
-    def finish_scene14():
+    def finish_scene8():
         nonlocal stage
-        stage = "scene14_invasion_ready"
-        print("[EVT005] Scene 14 is complete. Scene 15 barbarian sprites and battle are next.")
+        stage = "scene8_invasion_ready"
+        print("[EVT005] Scene 8 is complete. Scene 15 barbarian sprites and battle are next.")
 
-    def finish_scene13():
-        nonlocal stage, scene13_completed, scene13_elapsed
+    def finish_scene7():
+        nonlocal stage, scene7_completed, scene7_elapsed
         nonlocal kitchen_notice, kitchen_notice_timer
 
-        if scene13_last_line is not None and visible_character_count(scene13_last_line["text"], scene13_elapsed) < len(scene13_last_line["text"]):
-            scene13_elapsed = text_duration(scene13_last_line["text"]) + 1.0
+        if scene7_last_line is not None and visible_character_count(scene7_last_line["text"], scene7_elapsed) < len(scene7_last_line["text"]):
+            scene7_elapsed = text_duration(scene7_last_line["text"]) + 1.0
             return
 
-        scene13_completed = True
-        begin_scene14()
-        kitchen_notice = "Сцена 13 завершена."
+        scene7_completed = True
+        begin_scene8()
+        kitchen_notice = "Сцена 7 завершена."
         kitchen_notice_timer = 3.0
-        print("[EVT005] Scene 13 completed; ready for Scene 14 integration.")
+        print("[EVT005] Scene 7 completed; ready for Scene 8 integration.")
 
     def advance_action():
         nonlocal narrator_index
@@ -8166,18 +8306,18 @@ def main():
             advance_kitchen_dialogue()
             return
 
-        if stage == "scene13_dialogue":
-            advance_scene13()
+        if stage == "scene7_dialogue":
+            advance_scene7()
             return
 
-        if stage == "scene14_dialogue":
-            advance_scene14()
+        if stage == "scene8_dialogue":
+            advance_scene8()
             return
 
-        if stage in ("scene14_choice", "scene14_pause", "scene14_fade", "scene14_wise_timer", "scene14_enemy_spawn", "scene14_invasion_ready"):
+        if stage in ("scene8_choice", "scene8_pause", "scene8_fade", "scene8_wise_timer", "scene8_enemy_spawn", "scene8_invasion_ready"):
             return
 
-        if stage in ("scene13_choice", "scene13_end"):
+        if stage in ("scene7_choice", "scene7_end"):
             return
 
         if stage == "story_dialogue":
@@ -8274,6 +8414,7 @@ def main():
         nonlocal battle_story_goblins_visible, battle_story_bodies_visible
         nonlocal battle_triggered, story_nodes, story_index, story_elapsed
         nonlocal story_next_action, story_choice_index, story_emotion
+        nonlocal story_background
         nonlocal fast_travel_active, fast_travel_restore_state
 
         stage = "narrator_intro_pause"
@@ -8358,6 +8499,7 @@ def main():
         story_next_action = None
         story_choice_index = 0
         story_emotion = "base"
+        story_background = "kitchen"
         progression["player"].update({"level": 1, "exp": 0, "next_exp": PROGRESSION_BALANCE["exp_to_first_level"], "stat_points": 0, "skill_points": 0})
         progression["player"]["stats"] = {"Сила": 12, "Здоровье": 120, "Ловкость": 10, "Стойкость": 10, "Выносливость": 100}
         progression["player"]["skills"] = {"Базовая атака мечом": 1, "Круговая атака": 1, "Блок мечом": 1, "Берсерк": 1}
@@ -8468,37 +8610,37 @@ def main():
         elif stage == "kitchen_dialogue":
             kitchen_dialogue_elapsed += dt
 
-        elif stage in ("scene13_dialogue", "scene13_choice", "scene13_end"):
-            scene13_elapsed += dt
+        elif stage in ("scene7_dialogue", "scene7_choice", "scene7_end"):
+            scene7_elapsed += dt
 
-        elif stage in ("scene14_dialogue", "scene14_choice"):
-            scene14_elapsed += dt
-        elif stage == "scene14_pause":
-            scene14_pause_remaining = max(0.0, scene14_pause_remaining - dt)
-            if scene14_pause_remaining <= 0.0:
-                scene14_event_index += 1
-                scene14_enter_next_event()
-        elif stage == "scene14_fade":
-            scene14_fade_elapsed += dt
-            fraction = min(1.0, scene14_fade_elapsed / max(0.05, scene14_fade_duration))
-            if scene14_fade_mode == "close":
-                scene14_screen_black_alpha = int(255 * fraction)
+        elif stage in ("scene8_dialogue", "scene8_choice"):
+            scene8_elapsed += dt
+        elif stage == "scene8_pause":
+            scene8_pause_remaining = max(0.0, scene8_pause_remaining - dt)
+            if scene8_pause_remaining <= 0.0:
+                scene8_event_index += 1
+                scene8_enter_next_event()
+        elif stage == "scene8_fade":
+            scene8_fade_elapsed += dt
+            fraction = min(1.0, scene8_fade_elapsed / max(0.05, scene8_fade_duration))
+            if scene8_fade_mode == "close":
+                scene8_screen_black_alpha = int(255 * fraction)
             else:
-                scene14_screen_black_alpha = int(255 * (1.0 - fraction))
+                scene8_screen_black_alpha = int(255 * (1.0 - fraction))
             if fraction >= 1.0:
-                scene14_event_index += 1
-                scene14_enter_next_event()
-        elif stage == "scene14_wise_timer":
-            scene14_elapsed += dt
-            scene14_timer_remaining = max(0.0, scene14_timer_remaining - dt)
-            if scene14_timer_remaining <= 0.0:
-                scene14_event_index += 1
-                scene14_enter_next_event()
-        elif stage == "scene14_enemy_spawn":
-            scene14_enemy_spawn_elapsed += dt
-            if scene14_enemy_spawn_elapsed >= scene14_enemy_spawn_duration:
-                scene14_event_index += 1
-                scene14_enter_next_event()
+                scene8_event_index += 1
+                scene8_enter_next_event()
+        elif stage == "scene8_wise_timer":
+            scene8_elapsed += dt
+            scene8_timer_remaining = max(0.0, scene8_timer_remaining - dt)
+            if scene8_timer_remaining <= 0.0:
+                scene8_event_index += 1
+                scene8_enter_next_event()
+        elif stage == "scene8_enemy_spawn":
+            scene8_enemy_spawn_elapsed += dt
+            if scene8_enemy_spawn_elapsed >= scene8_enemy_spawn_duration:
+                scene8_event_index += 1
+                scene8_enter_next_event()
 
         elif stage == "story_dialogue":
             story_elapsed += dt
@@ -8732,43 +8874,43 @@ def main():
                     pygame.key.stop_text_input()
                     continue
 
-                if stage == "scene13_choice":
+                if stage == "scene7_choice":
                     if event.key in (pygame.K_UP, pygame.K_LEFT):
-                        scene13_choice_index = (scene13_choice_index - 1) % 2
+                        scene7_choice_index = (scene7_choice_index - 1) % 2
                     elif event.key in (pygame.K_DOWN, pygame.K_RIGHT):
-                        scene13_choice_index = (scene13_choice_index + 1) % 2
+                        scene7_choice_index = (scene7_choice_index + 1) % 2
                     elif event.key in (pygame.K_1, pygame.K_2):
-                        begin_scene13_branch(event.key - pygame.K_1)
+                        begin_scene7_branch(event.key - pygame.K_1)
                     elif event.key == pygame.K_RETURN:
-                        begin_scene13_branch(scene13_choice_index)
+                        begin_scene7_branch(scene7_choice_index)
                     continue
 
-                if stage == "scene13_end" and event.key in (pygame.K_SPACE, pygame.K_RETURN):
-                    finish_scene13()
+                if stage == "scene7_end" and event.key in (pygame.K_SPACE, pygame.K_RETURN):
+                    finish_scene7()
                     continue
 
-                if stage == "scene14_choice":
-                    scene14_choice_count = 3 if scene14_wise_removed else 4
+                if stage == "scene8_choice":
+                    scene8_choice_count = 3 if scene8_wise_removed else 4
                     if event.key in (pygame.K_UP, pygame.K_LEFT):
-                        scene14_choice_index = (scene14_choice_index - 1) % scene14_choice_count
+                        scene8_choice_index = (scene8_choice_index - 1) % scene8_choice_count
                     elif event.key in (pygame.K_DOWN, pygame.K_RIGHT):
-                        scene14_choice_index = (scene14_choice_index + 1) % scene14_choice_count
+                        scene8_choice_index = (scene8_choice_index + 1) % scene8_choice_count
                     elif event.key in (pygame.K_1, pygame.K_2, pygame.K_3, pygame.K_4):
-                        scene14_requested = event.key - pygame.K_1
-                        if scene14_requested < scene14_choice_count:
-                            scene14_choose(scene14_requested)
+                        scene8_requested = event.key - pygame.K_1
+                        if scene8_requested < scene8_choice_count:
+                            scene8_choose(scene8_requested)
                     elif event.key == pygame.K_RETURN:
-                        scene14_choose(scene14_choice_index)
+                        scene8_choose(scene8_choice_index)
                     continue
 
-                if stage in ("scene14_pause", "scene14_fade", "scene14_wise_timer", "scene14_enemy_spawn"):
+                if stage in ("scene8_pause", "scene8_fade", "scene8_wise_timer", "scene8_enemy_spawn"):
                     continue
 
-                if stage == "scene14_invasion_ready":
+                if stage == "scene8_invasion_ready":
                     continue
 
-                if stage == "scene14_dialogue" and event.key in (pygame.K_SPACE, pygame.K_RETURN):
-                    advance_scene14()
+                if stage == "scene8_dialogue" and event.key in (pygame.K_SPACE, pygame.K_RETURN):
+                    advance_scene8()
                     continue
 
                 if event.key == pygame.K_SPACE:
@@ -8943,45 +9085,45 @@ def main():
                 if event.button != 1:
                     continue
 
-                if stage == "scene13_dialogue":
-                    advance_scene13()
+                if stage == "scene7_dialogue":
+                    advance_scene7()
                     continue
 
-                if stage == "scene13_choice":
-                    scene13_choice_rects = (
+                if stage == "scene7_choice":
+                    scene7_choice_rects = (
                         pygame.Rect(335, 185, 290, 85),
                         pygame.Rect(335, 285, 290, 100),
                     )
                     clicked_choice = None
-                    for scene13_option_index, scene13_option_rect in enumerate(scene13_choice_rects):
-                        if scene13_option_rect.collidepoint(event.pos):
-                            clicked_choice = scene13_option_index
+                    for scene7_option_index, scene7_option_rect in enumerate(scene7_choice_rects):
+                        if scene7_option_rect.collidepoint(event.pos):
+                            clicked_choice = scene7_option_index
                             break
                     if clicked_choice is not None:
-                        begin_scene13_branch(clicked_choice)
+                        begin_scene7_branch(clicked_choice)
                     continue
 
-                if stage == "scene13_end":
-                    finish_scene13()
+                if stage == "scene7_end":
+                    finish_scene7()
                     continue
 
-                if stage == "scene14_dialogue":
-                    advance_scene14()
+                if stage == "scene8_dialogue":
+                    advance_scene8()
                     continue
 
-                if stage == "scene14_choice":
-                    scene14_choice_count = 3 if scene14_wise_removed else 4
-                    scene14_rects = [pygame.Rect(225, 142 + i * 59, 510, 50) for i in range(scene14_choice_count)]
-                    for scene14_i, scene14_rect in enumerate(scene14_rects):
-                        if scene14_rect.collidepoint(event.pos):
-                            scene14_choose(scene14_i)
+                if stage == "scene8_choice":
+                    scene8_choice_count = 3 if scene8_wise_removed else 4
+                    scene8_rects = [pygame.Rect(225, 142 + i * 59, 510, 50) for i in range(scene8_choice_count)]
+                    for scene8_i, scene8_rect in enumerate(scene8_rects):
+                        if scene8_rect.collidepoint(event.pos):
+                            scene8_choose(scene8_i)
                             break
                     continue
 
-                if stage in ("scene14_pause", "scene14_fade", "scene14_wise_timer", "scene14_enemy_spawn"):
+                if stage in ("scene8_pause", "scene8_fade", "scene8_wise_timer", "scene8_enemy_spawn"):
                     continue
 
-                if stage == "scene14_invasion_ready":
+                if stage == "scene8_invasion_ready":
                     continue
 
                 # Кухонный диалог имеет отдельный обработчик.
@@ -9124,7 +9266,7 @@ def main():
                         stage = "character_profile"
                         continue
 
-                    # EVT005 Scene 12: corpse pickup and carry-to-exit interaction.
+                    # EVT005 Scene 6: corpse pickup and carry-to-exit interaction.
                     if cleanup_state["active"]:
                         if cleanup_state["carried"] is not None:
                             cleanup_exit_rect = pygame.Rect(38, 365, 170, 105)
@@ -9166,8 +9308,8 @@ def main():
                             kitchen_target_item_id = cleanup_clicked_corpse["id"]
                             continue
 
-                    # EVT005 Scene 12 Phase 3: three independent cleanup tasks
-# EVT005 Scene 12 Phase 3 props atlas correction.
+                    # EVT005 Scene 6 Phase 3: three independent cleanup tasks
+# EVT005 Scene 6 Phase 3 props atlas correction.
                     if cleanup_state["active"] and not cleanup_state["complete"]:
                         # A goblin body occupies the player's hands until it is
                         # carried to the exit zone; do not start another task meanwhile.
@@ -9212,7 +9354,7 @@ def main():
                                     if cleanup_state["arranged"] >= len(cleanup_state["props"]):
                                         start_kitchen_dialogue([
                                             {"speaker": "Динара", "text": "Чудестно, займись следующим делом как можно скорей."},
-                                        ], "scene12_check_completion")
+                                        ], "scene6_check_completion")
                                 else:
                                     kitchen_notice = "Положи предмет на подсвеченное место."
                                     kitchen_notice_timer = 1.8
@@ -9220,14 +9362,14 @@ def main():
 
                         selected_prop = None
                         already_placed_prop = False
-                        for scene12_prop in cleanup_state["props"]:
-                            scene12_world_item = scene12_prop["world_item"]
-                            scene12_item_rect = scene12_world_item["image"].get_rect(
-                                center=scene12_world_item["position"]
+                        for scene6_prop in cleanup_state["props"]:
+                            scene6_world_item = scene6_prop["world_item"]
+                            scene6_item_rect = scene6_world_item["image"].get_rect(
+                                center=scene6_world_item["position"]
                             )
-                            if scene12_item_rect.collidepoint(event.pos):
-                                if scene12_prop["status"] == "scattered":
-                                    selected_prop = scene12_prop
+                            if scene6_item_rect.collidepoint(event.pos):
+                                if scene6_prop["status"] == "scattered":
+                                    selected_prop = scene6_prop
                                 else:
                                     already_placed_prop = True
                                 break
@@ -9316,7 +9458,7 @@ def main():
                                         clamp(broom_home_y, *KITCHEN_PLAYER_Y_BOUNDS),
                                     )
                                     kitchen_target_action = "cleanup_return_broom"
-                                    kitchen_target_item_id = "scene12_broom"
+                                    kitchen_target_item_id = "scene6_broom"
                                     continue
 
                         # Corpse pickup remains independent of the other tasks.
@@ -9534,14 +9676,14 @@ def main():
                                 kitchen_notice_timer = 2.5
                                 start_kitchen_dialogue([
                                     {"speaker": "Динара", "text": "Чудестно, займись следующим делом как можно скорей."},
-                                ], "scene12_check_completion")
+                                ], "scene6_check_completion")
                             else:
                                 kitchen_notice = "Готово. Теперь вынеси второго гоблина."
                                 kitchen_notice_timer = 3.0
 
                     elif kitchen_target_action == "cleanup_pickup_broom":
                         # Compatibility fallback only. In the scenario the broom
-                        # has already been issued by Dinara at Scene 12 entry.
+                        # has already been issued by Dinara at Scene 6 entry.
                         cleanup_state["broom_picked"] = True
                         cleanup_state["broom"]["status"] = "carried"
 
@@ -9590,7 +9732,7 @@ def main():
                             cleanup_state["broom_returned"] = True
                             kitchen_notice = "Метла возвращена в угол."
                             kitchen_notice_timer = 3.0
-                            scene12_update_completion()
+                            scene6_update_completion()
 
                     kitchen_move_target = None
                     kitchen_target_action = None
@@ -9927,10 +10069,19 @@ def main():
         # ----------------------------------------------------
 
         elif stage == "story_dialogue":
-            frame.blit(kitchen_room, (0, 0))
-            player_image = kitchen_class_images[selected_class]
-            draw_ground_character(frame, player_image, 205, 390)
-            draw_ground_character(frame, kitchen_dinara_image, 405, 390)
+            if story_background == "room":
+                frame.blit(room, (0, 0))
+                story_room_emotion = story_emotion
+                if story_nodes and 0 <= story_index < len(story_nodes):
+                    story_room_node = story_nodes[story_index]
+                    if story_room_node.get("kind") == "line":
+                        story_room_emotion = story_room_node.get("emotion", story_emotion)
+                draw_character(frame, emotions.get(story_room_emotion, neutral), END_X, END_Y)
+            else:
+                frame.blit(kitchen_room, (0, 0))
+                player_image = kitchen_class_images[selected_class]
+                draw_ground_character(frame, player_image, 205, 390)
+                draw_ground_character(frame, kitchen_dinara_image, 405, 390)
             if levelup_notifications["player"] > 0.0:
                 level_surface = tooltip_font.render("LVL UP +1", True, GOLD)
                 frame.blit(level_surface, level_surface.get_rect(center=(205, 175)))
@@ -9958,14 +10109,15 @@ def main():
                         speaker, message, story_elapsed,
                     )
                     emotion_name = node.get("emotion", story_emotion)
-                    if speaker == "Динара":
+                    if speaker == "Динара" and story_background != "room":
                         emotion_image = emotions.get(emotion_name, neutral)
                         portrait = fit_image(emotion_image, 82, 82)
                         frame.blit(portrait, (835, 294))
                 elif node.get("kind") == "choice":
-                    happy_image = emotions.get(story_emotion, neutral)
-                    happy_portrait = fit_image(happy_image, 82, 82)
-                    frame.blit(happy_portrait, (835, 294))
+                    if story_background != "room":
+                        happy_image = emotions.get(story_emotion, neutral)
+                        happy_portrait = fit_image(happy_image, 82, 82)
+                        frame.blit(happy_portrait, (835, 294))
                     draw_dialogue_panel(
                         frame, speaker_font, message_font,
                         node.get("speaker", "Игрок"), node.get("text", "Выберите ответ"),
@@ -10318,70 +10470,70 @@ def main():
         # Кухня: свободное перемещение и диалоги
         # ----------------------------------------------------
 
-        elif stage in ("scene13_dialogue", "scene13_choice", "scene13_end"):
+        elif stage in ("scene7_dialogue", "scene7_choice", "scene7_end"):
 
             frame.blit(kitchen_room, (0, 0))
 
-            # Scene 13 uses the same full-size presentation style as the
+            # Scene 7 uses the same full-size presentation style as the
             # pre-battle story dialogue, never the kitchen chibi sprites.
-            if scene13_player_full_image is not None:
-                draw_character(frame, scene13_player_full_image, 245, 250)
+            if scene7_player_full_image is not None:
+                draw_character(frame, scene7_player_full_image, 245, 250)
 
-            scene13_line = None
-            if scene13_lines:
-                if stage == "scene13_end" and scene13_last_line is not None:
-                    scene13_line = scene13_last_line
-                elif 0 <= scene13_index < len(scene13_lines):
-                    scene13_line = scene13_lines[scene13_index]
+            scene7_line = None
+            if scene7_lines:
+                if stage == "scene7_end" and scene7_last_line is not None:
+                    scene7_line = scene7_last_line
+                elif 0 <= scene7_index < len(scene7_lines):
+                    scene7_line = scene7_lines[scene7_index]
 
-            scene13_emotion_name = scene13_dinara_emotion
-            if scene13_line is not None and scene13_line.get("emotion"):
-                scene13_emotion_name = scene13_line["emotion"]
-            scene13_dinara_image = emotions.get(
-                scene13_emotion_name,
+            scene7_emotion_name = scene7_dinara_emotion
+            if scene7_line is not None and scene7_line.get("emotion"):
+                scene7_emotion_name = scene7_line["emotion"]
+            scene7_dinara_image = emotions.get(
+                scene7_emotion_name,
                 emotions.get("Счастье", neutral)
             )
-            draw_character(frame, scene13_dinara_image, 730, 250)
+            draw_character(frame, scene7_dinara_image, 730, 250)
 
-            if stage in ("scene13_dialogue", "scene13_end") and scene13_line is not None:
+            if stage in ("scene7_dialogue", "scene7_end") and scene7_line is not None:
                 draw_dialogue_panel(
                     frame,
                     speaker_font,
                     message_font,
-                    scene13_line["speaker"],
-                    scene13_line["text"],
-                    scene13_elapsed,
-                    show_full=(stage == "scene13_end"),
+                    scene7_line["speaker"],
+                    scene7_line["text"],
+                    scene7_elapsed,
+                    show_full=(stage == "scene7_end"),
                 )
-            elif stage == "scene13_choice":
+            elif stage == "scene7_choice":
                 draw_dialogue_panel(
                     frame,
                     speaker_font,
                     message_font,
                     "Рассказчик",
                     "Как вы ответите Динаре?",
-                    scene13_elapsed,
+                    scene7_elapsed,
                     show_full=True,
                 )
-                scene13_choice_labels = (
+                scene7_choice_labels = (
                     "Ну.. Это было слишком просто",
                     "Ха-ха! Расплюнуть! Можно было придумать что-то более сложное.",
                 )
-                scene13_choice_rects = (
+                scene7_choice_rects = (
                     pygame.Rect(335, 185, 290, 85),
                     pygame.Rect(335, 285, 290, 100),
                 )
-                for scene13_option_index, (scene13_option_label, scene13_option_rect) in enumerate(zip(scene13_choice_labels, scene13_choice_rects)):
-                    selected_fill = (53, 48, 39) if scene13_option_index == scene13_choice_index else (18, 24, 38)
-                    selected_border = GOLD if scene13_option_index == scene13_choice_index else PANEL_INNER_BORDER
-                    pygame.draw.rect(frame, selected_fill, scene13_option_rect, border_radius=6)
-                    pygame.draw.rect(frame, selected_border, scene13_option_rect, width=2, border_radius=6)
-                    scene13_wrapped = wrap_text(small_font, scene13_option_label[:visible_character_count(scene13_option_label, scene13_elapsed)], scene13_option_rect.width - 34)
-                    scene13_text_y = scene13_option_rect.y + 12
-                    for scene13_text_line in scene13_wrapped:
-                        scene13_rendered = small_font.render(scene13_text_line, True, TEXT_COLOR)
-                        frame.blit(scene13_rendered, (scene13_option_rect.x + 18, scene13_text_y))
-                        scene13_text_y += scene13_rendered.get_height() + 3
+                for scene7_option_index, (scene7_option_label, scene7_option_rect) in enumerate(zip(scene7_choice_labels, scene7_choice_rects)):
+                    selected_fill = (53, 48, 39) if scene7_option_index == scene7_choice_index else (18, 24, 38)
+                    selected_border = GOLD if scene7_option_index == scene7_choice_index else PANEL_INNER_BORDER
+                    pygame.draw.rect(frame, selected_fill, scene7_option_rect, border_radius=6)
+                    pygame.draw.rect(frame, selected_border, scene7_option_rect, width=2, border_radius=6)
+                    scene7_wrapped = wrap_text(small_font, scene7_option_label[:visible_character_count(scene7_option_label, scene7_elapsed)], scene7_option_rect.width - 34)
+                    scene7_text_y = scene7_option_rect.y + 12
+                    for scene7_text_line in scene7_wrapped:
+                        scene7_rendered = small_font.render(scene7_text_line, True, TEXT_COLOR)
+                        frame.blit(scene7_rendered, (scene7_option_rect.x + 18, scene7_text_y))
+                        scene7_text_y += scene7_rendered.get_height() + 3
                 draw_centered_text(
                     frame,
                     small_font,
@@ -10390,7 +10542,7 @@ def main():
                     (WIDTH // 2, 372),
                 )
 
-            if stage == "scene13_end":
+            if stage == "scene7_end":
                 draw_centered_text(
                     frame,
                     small_font,
@@ -10399,38 +10551,38 @@ def main():
                     (WIDTH // 2, 526),
                 )
 
-        elif stage in ("scene14_dialogue", "scene14_choice", "scene14_pause", "scene14_fade", "scene14_wise_timer", "scene14_enemy_spawn", "scene14_invasion_ready"):
+        elif stage in ("scene8_dialogue", "scene8_choice", "scene8_pause", "scene8_fade", "scene8_wise_timer", "scene8_enemy_spawn", "scene8_invasion_ready"):
 
             frame.blit(kitchen_room, (0, 0))
-            if scene14_enemy_count > 0:
-                scene14_draw_enemy_lineup(frame)
+            if scene8_enemy_count > 0:
+                scene8_draw_enemy_lineup(frame)
             else:
-                if scene14_player_full_image is not None:
-                    draw_character(frame, scene14_player_full_image, 245, 250)
-                if scene14_dinara_image is not None:
-                    draw_character(frame, scene14_dinara_image, 730, 250)
+                if scene8_player_full_image is not None:
+                    draw_character(frame, scene8_player_full_image, 245, 250)
+                if scene8_dinara_image is not None:
+                    draw_character(frame, scene8_dinara_image, 730, 250)
 
-            if stage == "scene14_dialogue" and scene14_current_line is not None:
+            if stage == "scene8_dialogue" and scene8_current_line is not None:
                 draw_dialogue_panel(
                     frame, speaker_font, message_font,
-                    scene14_current_line["speaker"],
-                    scene14_current_line["text"],
-                    scene14_elapsed,
+                    scene8_current_line["speaker"],
+                    scene8_current_line["text"],
+                    scene8_elapsed,
                 )
-            elif stage == "scene14_pause" and scene14_current_line is not None:
+            elif stage == "scene8_pause" and scene8_current_line is not None:
                 draw_dialogue_panel(
                     frame, speaker_font, message_font,
-                    scene14_current_line["speaker"],
-                    scene14_current_line["text"],
-                    text_duration(scene14_current_line["text"]) + 1.0,
+                    scene8_current_line["speaker"],
+                    scene8_current_line["text"],
+                    text_duration(scene8_current_line["text"]) + 1.0,
                     show_full=True,
                     allow_continue=False,
                 )
-            elif stage == "scene14_choice":
+            elif stage == "scene8_choice":
                 draw_dialogue_panel(
                     frame, speaker_font, message_font,
                     "Рассказчик", "Вам предстоит сделать выбор. Кто же достоин вашего внимания? Отвечайте мудро, ибо это выбор всей вашей жизни...",
-                    scene14_elapsed, show_full=True, allow_continue=False,
+                    scene8_elapsed, show_full=True, allow_continue=False,
                 )
                 labels = [
                     "Моё сердце принадлежит Динаре..",
@@ -10438,15 +10590,15 @@ def main():
                     "На самом деле — Я. Я и никто больше.",
                     "Ответить мудро.",
                 ]
-                if scene14_wise_removed:
+                if scene8_wise_removed:
                     labels = labels[:3]
                 rects = [pygame.Rect(225, 142 + i * 59, 510, 50) for i in range(len(labels))]
                 for i, (label, rect) in enumerate(zip(labels, rects)):
-                    fill = (55, 47, 36) if i == scene14_choice_index else (17, 24, 39)
-                    border = GOLD if i == scene14_choice_index else PANEL_INNER_BORDER
+                    fill = (55, 47, 36) if i == scene8_choice_index else (17, 24, 39)
+                    border = GOLD if i == scene8_choice_index else PANEL_INNER_BORDER
                     pygame.draw.rect(frame, fill, rect, border_radius=5)
                     pygame.draw.rect(frame, border, rect, width=2, border_radius=5)
-                    wrapped = wrap_text(small_font, label[:visible_character_count(label, scene14_elapsed)], rect.width - 30)
+                    wrapped = wrap_text(small_font, label[:visible_character_count(label, scene8_elapsed)], rect.width - 30)
                     line_height = small_font.get_height() + 1
                     block_height = len(wrapped) * line_height
                     line_y = rect.centery - block_height // 2
@@ -10455,34 +10607,34 @@ def main():
                         frame.blit(rendered, rendered.get_rect(center=(rect.centerx, line_y + line_height // 2)))
                         line_y += line_height
                 draw_centered_text(frame, small_font, "↑ / ↓ или 1–4 • ENTER / ЛКМ — выбрать", MUTED_COLOR, (WIDTH // 2, 382))
-            elif stage == "scene14_wise_timer":
+            elif stage == "scene8_wise_timer":
                 draw_dialogue_panel(
                     frame, speaker_font, message_font,
                     "Рассказчик", "Вы наслаждаетесь своим выбором. Время ещё не истекло.",
-                    scene14_elapsed, show_full=True, allow_continue=False,
+                    scene8_elapsed, show_full=True, allow_continue=False,
                 )
-                remaining = max(0, int(scene14_timer_remaining))
+                remaining = max(0, int(scene8_timer_remaining))
                 minutes, seconds = divmod(remaining, 60)
                 hours, minutes = divmod(minutes, 60)
                 draw_centered_text(frame, message_font, f"{hours:02d}:{minutes:02d}:{seconds:02d}", GOLD, (WIDTH // 2, 275))
-            elif stage == "scene14_invasion_ready" and scene14_current_line is not None:
+            elif stage == "scene8_invasion_ready" and scene8_current_line is not None:
                 draw_dialogue_panel(
                     frame, speaker_font, message_font,
-                    scene14_current_line["speaker"],
-                    scene14_current_line["text"],
-                    scene14_elapsed, show_full=True, allow_continue=False,
+                    scene8_current_line["speaker"],
+                    scene8_current_line["text"],
+                    scene8_elapsed, show_full=True, allow_continue=False,
                 )
 
-            if stage == "scene14_fade" or scene14_screen_black_alpha > 0:
+            if stage == "scene8_fade" or scene8_screen_black_alpha > 0:
                 overlay = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
-                overlay.fill((0, 0, 0, max(0, min(255, scene14_screen_black_alpha))))
+                overlay.fill((0, 0, 0, max(0, min(255, scene8_screen_black_alpha))))
                 frame.blit(overlay, (0, 0))
-                if scene14_screen_black_alpha >= 240 and stage in ("scene14_dialogue", "scene14_pause") and scene14_current_line is not None:
-                    closed_eye_elapsed = scene14_elapsed if stage == "scene14_dialogue" else text_duration(scene14_current_line["text"]) + 1.0
+                if scene8_screen_black_alpha >= 240 and stage in ("scene8_dialogue", "scene8_pause") and scene8_current_line is not None:
+                    closed_eye_elapsed = scene8_elapsed if stage == "scene8_dialogue" else text_duration(scene8_current_line["text"]) + 1.0
                     draw_dialogue_panel(
                         frame, speaker_font, message_font,
-                        scene14_current_line["speaker"],
-                        scene14_current_line["text"],
+                        scene8_current_line["speaker"],
+                        scene8_current_line["text"],
                         closed_eye_elapsed,
                         allow_continue=False,
                     )
@@ -10798,13 +10950,13 @@ def main():
             # Короткие уведомления
             # ------------------------------------------------
 
-            # EVT005 Scene 12 Phase 2: custom corpses, broom, debris and quest HUD.
+            # EVT005 Scene 6 Phase 2: custom corpses, broom, debris and quest HUD.
             if cleanup_state["active"]:
                 for cleanup_corpse in cleanup_state["corpses"]:
                     if cleanup_corpse["status"] == "delivered":
                         continue
                     corpse_index = cleanup_corpse["index"]
-                    corpse_image = scene12_sprite(
+                    corpse_image = scene6_sprite(
                         f"corpses/primary/goblin_corpse_{corpse_index + 1:02d}.png"
                     )
                     if corpse_image is None and 0 <= corpse_index < len(goblin_combatants):
@@ -10826,7 +10978,7 @@ def main():
                 for debris_item in cleanup_state["debris"]:
                     if debris_item["status"] != "dirty":
                         continue
-                    debris_image = scene12_sprite(f"debris/{debris_item['kind']}.png")
+                    debris_image = scene6_sprite(f"debris/{debris_item['kind']}.png")
                     if debris_image is not None:
                         debris_scaled = pygame.transform.scale(debris_image, (48, 34))
                         debris_rect = debris_scaled.get_rect(
@@ -10834,10 +10986,10 @@ def main():
                         )
                         frame.blit(debris_scaled, debris_rect)
 
-                # The broom is issued in the Scene 12 dialogue and follows the player until returned.
+                # The broom is issued in the Scene 6 dialogue and follows the player until returned.
                 broom = cleanup_state["broom"]
                 if not cleanup_state["broom_picked"] and broom["status"] in ("ground", "stored"):
-                    broom_image = scene12_sprite("broom/broom_frame_01.png")
+                    broom_image = scene6_sprite("broom/broom_frame_01.png")
                     if broom_image is not None:
                         broom_scaled = pygame.transform.scale(broom_image, (34, 64))
                         if broom["status"] == "stored":
@@ -10852,7 +11004,7 @@ def main():
                             broom_label = tooltip_font.render("МЕТЛА", True, GOLD)
                             frame.blit(broom_label, broom_label.get_rect(center=(int(broom_x), int(broom_y - 78))))
                 elif cleanup_state["broom_picked"]:
-                    held_broom = scene12_sprite("broom/broom_frame_06.png")
+                    held_broom = scene6_sprite("broom/broom_frame_06.png")
                     if held_broom is not None:
                         held_scaled = pygame.transform.scale(held_broom, (28, 54))
                         frame.blit(held_scaled, (int(player_foot_x + 18), int(player_foot_y - 72)))
@@ -10864,12 +11016,12 @@ def main():
                     sweep_item = next((item for item in cleanup_state["debris"] if item["id"] == sweep_id), None)
                     if sweep_item is not None:
                         frame_number = min(6, max(1, int(sweep_elapsed // 125) + 1))
-                        sweep_broom = scene12_sprite(f"broom/broom_frame_{frame_number:02d}.png")
+                        sweep_broom = scene6_sprite(f"broom/broom_frame_{frame_number:02d}.png")
                         if sweep_broom is not None:
                             sweep_scaled = pygame.transform.scale(sweep_broom, (42, 78))
                             frame.blit(sweep_scaled, (int(sweep_item["x"] - 20), int(sweep_item["y"] - 80)))
                         dust_number = min(3, max(1, int(sweep_elapsed // 300) + 1))
-                        dust_image = scene12_sprite(f"effects/dust_puff_{dust_number:02d}.png")
+                        dust_image = scene6_sprite(f"effects/dust_puff_{dust_number:02d}.png")
                         if dust_image is not None:
                             dust_scaled = pygame.transform.scale(dust_image, (56, 42))
                             frame.blit(dust_scaled, (int(sweep_item["x"] - 28), int(sweep_item["y"] - 48)))
@@ -11004,6 +11156,14 @@ def main():
                 frame,
                 white_elapsed
             )
+        elif (
+            stage == "story_dialogue"
+            and story_nodes
+            and 0 <= story_index < len(story_nodes)
+            and story_nodes[story_index].get("kind") == "shake"
+            and story_elapsed < float(story_nodes[story_index].get("duration", 1.5))
+        ):
+            draw_shaken_frame(screen, frame, story_elapsed)
         else:
             screen.blit(frame, (0, 0))
 
