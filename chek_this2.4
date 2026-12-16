@@ -1742,6 +1742,12 @@ class EVT005BattleEngine:
         "goblin": {
             "hp": 55, "strength": 11, "agility": 12, "toughness": 2,
         },
+        "goblin_destroyer": {
+            "hp": 72, "strength": 13, "agility": 11, "toughness": 4,
+        },
+        "goblin_support": {
+            "hp": 64, "strength": 9, "agility": 13, "toughness": 2,
+        },
         "basic_attack_stamina": 10,
         "circle_attack_stamina": 30,
         "sword_block_stamina": 15,
@@ -1759,6 +1765,12 @@ class EVT005BattleEngine:
         "bleed_damage": 3,
         "bleed_turns": 3,
         "bleed_chance": 0.25,
+        "goblin_support_net_chance": 0.40,
+        "goblin_support_protect_net_chance": 0.52,
+        "goblin_destroyer_crushing_chance": 0.38,
+        "goblin_destroyer_desperate_chance": 0.62,
+        "goblin_crushing_multiplier": 1.45,
+        "goblin_combo_multiplier": 1.55,
         "net_stun_turns": 2,
         "inspire_immunity_turns": 3,
         "net_multi_target_chance": 0.25,
@@ -1809,7 +1821,7 @@ class EVT005BattleEngine:
             "mage_ice_shard": 1, "mage_frost_storm": 3, "mage_ice_chains": 2, "mage_ice_armor": 3,
             "mage_arcane_bolt": 1, "mage_chain_lightning": 3, "mage_mana_siphon": 2, "mage_time_rift": 3,
         },
-        "goblin": {"goblin_net": 3, "goblin_inspire": 4},
+        "goblin": {"goblin_net": 3, "goblin_inspire": 4, "goblin_crushing_blow": 2},
     }
 
     def __init__(self, player_name="Воин", player_stats=None, dinara_stats=None,
@@ -1852,18 +1864,18 @@ class EVT005BattleEngine:
             ),
             "goblin_1": self._actor(
                 "goblin_1", "Гоблин 1", "enemy", "goblin",
-                self.balance["goblin"]["hp"], 0,
-                self.balance["goblin"]["strength"],
-                self.balance["goblin"]["agility"],
-                self.balance["goblin"]["toughness"],
-                4.0, 1.5,
+                self.balance["goblin_destroyer"]["hp"], 0,
+                self.balance["goblin_destroyer"]["strength"],
+                self.balance["goblin_destroyer"]["agility"],
+                self.balance["goblin_destroyer"]["toughness"],
+                5.2, 1.5,
             ),
             "goblin_2": self._actor(
                 "goblin_2", "Гоблин 2", "enemy", "goblin",
-                self.balance["goblin"]["hp"], 0,
-                self.balance["goblin"]["strength"],
-                self.balance["goblin"]["agility"],
-                self.balance["goblin"]["toughness"],
+                self.balance["goblin_support"]["hp"], 0,
+                self.balance["goblin_support"]["strength"],
+                self.balance["goblin_support"]["agility"],
+                self.balance["goblin_support"]["toughness"],
                 4.0, 1.5,
             ),
         }
@@ -2675,101 +2687,152 @@ class EVT005BattleEngine:
         return True
 
     def goblin_ai_action(self, actor_id):
+        if actor_id not in ("goblin_1", "goblin_2"):
+            return False
         actor = self.actors[actor_id]
         if self.current_actor_id != actor_id or not self.alive(actor_id):
             return False
+
+        threat_scores = getattr(self, "_evt005_party_threat", {})
+
+        def target_score(target_id, finisher=False):
+            target_actor = self.actors[target_id]
+            threat = float(threat_scores.get(target_id, 0.0))
+            max_hp = max(1.0, float(target_actor.get("max_hp", 1)))
+            hp_ratio = max(0.0, min(1.0, float(target_actor.get("hp", 0)) / max_hp))
+            wounded_bonus = (1.0 - hp_ratio) * (7.0 if finisher else 2.0)
+            return (threat + wounded_bonus, threat, -hp_ratio, target_id)
+
         forced_target = self.taunt_targets_by_enemy.get(actor_id)
         forced_turns = self.taunt_turns_by_enemy.get(actor_id, 0)
         if forced_turns > 0 and forced_target and self.alive(forced_target):
-            # Провокация имеет приоритет даже над невидимостью другого союзника.
             targets = [forced_target]
         else:
             if forced_turns > 0:
-                self.taunt_turns_by_enemy.pop(actor_id, None)
                 self.taunt_targets_by_enemy.pop(actor_id, None)
-            targets = [aid for aid in self.living("ally")
-                       if self.actors[aid].get("hidden_turns", 0) <= 0]
+                self.taunt_turns_by_enemy.pop(actor_id, None)
+            targets = [
+                target_id for target_id in self.living("ally")
+                if self.actors[target_id].get("hidden_turns", 0) <= 0
+            ]
         if not targets:
             self._finish_action(actor_id, self.balance["goblin_attack_recovery"])
             return True
 
-        # Воодушевление полезно против Разбойника, у которого есть оглушение.
-        # Паладин не накладывает стан, поэтому против него гоблины не тратят
-        # действие на иммунитет без тактической причины.
-        enemy_has_stun = any(
-            self.actors[aid]["role"] == "rogue"
-            for aid in targets
-        )
-        self_or_ally = [
-            aid for aid in self.living("enemy")
-            if self.actors[aid]["stun_immunity_turns"] <= 0
-        ]
-        recently_stunned = any(self.actors[aid]["stun_turns"] > 0 for aid in self.living("enemy"))
-        wounded_goblin = any(
-            self.actors[aid]["hp"] / self.actors[aid]["max_hp"] <= 0.55
-            for aid in self.living("enemy")
-        )
-        if (self_or_ally and self.skill_cooldown_remaining(actor_id, "goblin_inspire") <= 0
-                and (enemy_has_stun or recently_stunned or wounded_goblin)
-                and self.random.random() < 0.25):
-            chosen = min(
-                self_or_ally,
-                key=lambda aid: self.actors[aid]["hp"] / self.actors[aid]["max_hp"] + self.random.random() * 0.1,
+        if actor_id == "goblin_2":
+            destroyer = self.actors.get("goblin_1", {})
+            destroyer_max_hp = max(1.0, float(destroyer.get("max_hp", 1)))
+            destroyer_ratio = float(destroyer.get("hp", 0)) / destroyer_max_hp
+            net_chance = (
+                self.balance["goblin_support_protect_net_chance"]
+                if destroyer_ratio <= 0.45
+                else self.balance["goblin_support_net_chance"]
             )
-            # Если гоблин усиливает себя, компенсируем уменьшение счётчика
-            # в _finish_action: эффект должен начаться после применения.
-            duration = self.balance["inspire_immunity_turns"]
-            self.actors[chosen]["stun_immunity_turns"] = duration + (1 if chosen == actor_id else 0)
-            self.last_action_event = {"kind": "inspire", "actor": actor_id, "target": chosen}
-            self.log.append(f"{actor['name']} использует «Воодушевление» на {self.actors[chosen]['name']}.")
-            self._start_skill_cooldown(actor_id, "goblin_inspire")
-            self._finish_action(actor_id, self.balance["goblin_inspire_recovery"])
+            valid_net_targets = [
+                target_id for target_id in targets
+                if self.actors[target_id]["stun_immunity_turns"] <= 0
+                and self.actors[target_id]["stun_turns"] <= 0
+            ]
+            use_net = (
+                bool(valid_net_targets)
+                and self.skill_cooldown_remaining(actor_id, "goblin_net") <= 0
+                and self.random.random() < net_chance
+            )
+            if use_net:
+                multi = (
+                    len(valid_net_targets) > 1
+                    and self.random.random() < self.balance["net_multi_target_chance"]
+                )
+                selected = (
+                    valid_net_targets
+                    if multi
+                    else [max(valid_net_targets, key=lambda target_id: target_score(target_id))]
+                )
+                landed = []
+                for target_id in selected:
+                    if self._apply_stun(target_id, self.balance["net_stun_turns"]):
+                        landed.append(target_id)
+                if landed:
+                    self._evt005_combo_targets.update(landed)
+                    names = ", ".join(self.actors[target_id]["name"] for target_id in landed)
+                    self.last_action_event = {
+                        "kind": "net", "actor": actor_id,
+                        "targets": landed, "combo_ready": True,
+                    }
+                    self.log.append(
+                        f"{actor['name']} использует «Лови их!» — сеть накрывает: {names}."
+                    )
+                    self._start_skill_cooldown(actor_id, "goblin_net")
+                    self._finish_action(actor_id, self.balance["goblin_net_recovery"])
+                    return True
+
+            target_id = max(targets, key=lambda target_id: target_score(target_id))
+            self._damage(
+                actor_id, target_id,
+                self._physical_attack_value(actor_id, 0.80),
+                damage_type="physical", can_crit=False,
+            )
+            self._finish_action(actor_id, self.balance["goblin_attack_recovery"])
             return True
 
-        valid_net_targets = [
-            aid for aid in targets
-            if self.actors[aid]["stun_immunity_turns"] <= 0
-            and self.actors[aid]["stun_turns"] <= 0
+        combo_targets = getattr(self, "_evt005_combo_targets", set())
+        valid_combo_targets = [
+            target_id for target_id in targets
+            if target_id in combo_targets
+            and int(self.actors[target_id].get("stun_turns", 0) or 0) > 0
         ]
-        use_net = (bool(valid_net_targets)
-                   and self.skill_cooldown_remaining(actor_id, "goblin_net") <= 0
-                   and self.random.random() < 0.30)
-        if use_net:
-            multi = len(valid_net_targets) > 1 and self.random.random() < self.balance["net_multi_target_chance"]
-            selected = valid_net_targets if multi else [
-                min(valid_net_targets, key=lambda aid: self.actors[aid]["hp"] / self.actors[aid]["max_hp"] + self.random.random() * 0.2)
-            ]
-            landed = []
-            for target_id in selected:
-                if self._apply_stun(target_id, self.balance["net_stun_turns"]):
-                    landed.append(target_id)
-            if landed:
-                names = ", ".join(self.actors[aid]["name"] for aid in landed)
-                self.last_action_event = {"kind": "net", "actor": actor_id, "targets": landed}
-                self.log.append(f"{actor['name']} использует «Лови их!» — сеть накрывает: {names}.")
-                self._start_skill_cooldown(actor_id, "goblin_net")
-                self._finish_action(actor_id, self.balance["goblin_net_recovery"])
-                return True
-
-        target_id = min(
-            targets,
-            key=lambda aid: self.actors[aid]["hp"] / self.actors[aid]["max_hp"] + self.random.random() * 0.20,
+        combo_targets.intersection_update(
+            target_id for target_id in targets
+            if int(self.actors[target_id].get("stun_turns", 0) or 0) > 0
         )
-        result = self._damage(
-            actor_id, target_id, self._physical_attack_value(actor_id),
+
+        special_kind = None
+        damage_multiplier = 1.0
+        if valid_combo_targets:
+            target_id = max(
+                valid_combo_targets,
+                key=lambda target_id: target_score(target_id, finisher=True),
+            )
+            combo_targets.discard(target_id)
+            special_kind = "combo"
+            damage_multiplier = self.balance["goblin_combo_multiplier"]
+        else:
+            target_id = max(
+                targets,
+                key=lambda target_id: target_score(target_id, finisher=True),
+            )
+            support = self.actors.get("goblin_2", {})
+            support_disrupted = (
+                not self.alive("goblin_2")
+                or int(support.get("stun_turns", 0) or 0) > 0
+            )
+            crushing_chance = (
+                self.balance["goblin_destroyer_desperate_chance"]
+                if support_disrupted
+                else self.balance["goblin_destroyer_crushing_chance"]
+            )
+            if (
+                self.skill_cooldown_remaining(actor_id, "goblin_crushing_blow") <= 0
+                and self.random.random() < crushing_chance
+            ):
+                special_kind = "crushing"
+                damage_multiplier = self.balance["goblin_crushing_multiplier"]
+                self._start_skill_cooldown(actor_id, "goblin_crushing_blow")
+
+        self._evt005_pending_goblin_special = (
+            {
+                "kind": special_kind,
+                "actor": actor_id,
+                "target": target_id,
+                "multiplier": damage_multiplier,
+            }
+            if special_kind else None
+        )
+        self._damage(
+            actor_id, target_id,
+            self._physical_attack_value(actor_id) * damage_multiplier,
             damage_type="physical",
         )
-        bleed_applied = False
-        if result["damage"] and self.random.random() < self.balance["bleed_chance"]:
-            self._apply_bleed(target_id)
-            bleed_applied = True
-            self.log.append(f"{actor['name']} накладывает кровотечение на {self.actors[target_id]['name']}.")
-        self.last_action_event = {
-            "kind": "attack", "attacker": actor_id, "target": target_id,
-            "damage": result["damage"], "critical": result["critical"],
-            "dodged": result["dodged"], "bleed": bleed_applied,
-        }
-        self.log.append(f"{actor['name']} атакует {self.actors[target_id]['name']} ржавым тесаком.")
         self._finish_action(actor_id, self.balance["goblin_attack_recovery"])
         return True
 
@@ -3033,6 +3096,20 @@ EVT005BattleEngine.initiative_order = _evt005_group_initiative_order
 EVT005BattleEngine.dinara_attack = _evt005_group_dinara_attack
 EVT005BattleEngine.use_potion = _evt005_group_use_potion
 
+_EVT005_GOBLIN_TEAM_ORIGINAL_INIT = EVT005BattleEngine.__init__
+
+
+def _evt005_goblin_team_init(self, *args, **kwargs):
+    _EVT005_GOBLIN_TEAM_ORIGINAL_INIT(self, *args, **kwargs)
+    self._evt005_party_threat = {"player": 0.0, "dinara": 0.0}
+    self._evt005_combo_targets = set()
+    self._evt005_pending_goblin_special = None
+    self.actors["goblin_1"]["tactical_role"] = "destroyer"
+    self.actors["goblin_2"]["tactical_role"] = "support"
+
+
+EVT005BattleEngine.__init__ = _evt005_goblin_team_init
+
 
 # EVT005_ACTIVE_COMBAT_TIMING_V1
 # EVT005_ACTIVE_TIMING_ACCESSIBILITY_V2
@@ -3096,7 +3173,7 @@ def _evt005_resolve_reaction(self, quality):
         self._evt005_pending_reaction = None
 
     bleed_applied = False
-    if quality != "perfect" and result.get("damage", 0) and self.random.random() < self.balance["bleed_chance"]:
+    if attacker_id == "goblin_1" and quality != "perfect" and result.get("damage", 0) and self.random.random() < self.balance["bleed_chance"]:
         self._apply_bleed(target_id)
         bleed_applied = True
 
@@ -3138,6 +3215,53 @@ def _evt005_resolve_reaction(self, quality):
 
 EVT005BattleEngine._damage = _evt005_timed_reaction_damage
 EVT005BattleEngine.resolve_reaction = _evt005_resolve_reaction
+
+_EVT005_GOBLIN_TEAM_ORIGINAL_DAMAGE = EVT005BattleEngine._damage
+_EVT005_GOBLIN_TEAM_ORIGINAL_RESOLVE_REACTION = EVT005BattleEngine.resolve_reaction
+
+
+def _evt005_goblin_team_track_damage(self, attacker_id, target_id, raw_damage,
+                                     damage_type="physical", can_crit=True):
+    result = _EVT005_GOBLIN_TEAM_ORIGINAL_DAMAGE(
+        self, attacker_id, target_id, raw_damage,
+        damage_type=damage_type, can_crit=can_crit,
+    )
+    if (
+        attacker_id in ("player", "dinara")
+        and target_id in ("goblin_1", "goblin_2")
+        and int(result.get("damage", 0) or 0) > 0
+    ):
+        threat = getattr(self, "_evt005_party_threat", None)
+        if threat is not None:
+            threat[attacker_id] = float(threat.get(attacker_id, 0.0)) + int(result["damage"])
+    return result
+
+
+def _evt005_goblin_team_resolve_reaction(self, quality):
+    pending_special = getattr(self, "_evt005_pending_goblin_special", None)
+    try:
+        event = _EVT005_GOBLIN_TEAM_ORIGINAL_RESOLVE_REACTION(self, quality)
+    finally:
+        self._evt005_pending_goblin_special = None
+    if isinstance(event, dict):
+        if pending_special:
+            event["goblin_special"] = pending_special.get("kind")
+            event["goblin_special_target"] = pending_special.get("target")
+            self.last_action_event = event
+        if int(event.get("counterattack_damage", 0) or 0) > 0:
+            defender_id = event.get("target")
+            if defender_id in ("player", "dinara"):
+                threat = getattr(self, "_evt005_party_threat", None)
+                if threat is not None:
+                    threat[defender_id] = (
+                        float(threat.get(defender_id, 0.0))
+                        + int(event.get("counterattack_damage", 0) or 0)
+                    )
+    return event
+
+
+EVT005BattleEngine._damage = _evt005_goblin_team_track_damage
+EVT005BattleEngine.resolve_reaction = _evt005_goblin_team_resolve_reaction
 
 
 
@@ -3537,20 +3661,77 @@ def _evt005_battle_self_test():
     assert engine.actors["player"]["hp"] == 102
     assert engine.potion_count == 0
 
-    # Иммунитет от «Воодушевления» не теряет ход в момент применения.
-    engine = EVT005BattleEngine("Тестовый воин")
-    engine.random.seed(4)
-    engine.current_actor_id = "goblin_1"
-    engine.actors["goblin_1"]["hp"] = 20
-    engine.actors["goblin_1"]["ready_at"] = engine.clock
-    engine.actors["goblin_2"]["ready_at"] = 9000
-    engine.actors["player"]["ready_at"] = 9000
-    engine.actors["dinara"]["ready_at"] = 9000
-    # Форсируем условие и выбор наиболее раненого гоблина.
-    engine.random.random = lambda: 0.0
-    assert engine.goblin_ai_action("goblin_1")
-    assert engine.actors["goblin_1"]["stun_immunity_turns"] == 3
-    assert not engine._apply_stun("goblin_1", 2)
+    # Goblin roles and first-pass balance are independent of the selected player class.
+    for class_name in ("warrior", "rogue", "paladin", "mage"):
+        role_engine = EVT005BattleEngine("Тестовый герой", player_class=class_name)
+        destroyer = role_engine.actors["goblin_1"]
+        support = role_engine.actors["goblin_2"]
+        assert destroyer["max_hp"] == 72
+        assert destroyer["strength"] == 13
+        assert destroyer["agility"] == 11
+        assert destroyer["toughness"] == 4
+        assert support["max_hp"] == 64
+        assert support["strength"] == 9
+        assert support["agility"] == 13
+        assert support["toughness"] == 2
+        assert destroyer["tactical_role"] == "destroyer"
+        assert support["tactical_role"] == "support"
+
+    # Threat is based on real damage dealt by the player and Dinara.
+    threat_engine = EVT005BattleEngine("Тестовый герой")
+    threat_engine.random.random = lambda: 1.0
+    threat_engine.actors["goblin_1"]["toughness"] = 0
+    threat_hit = threat_engine._damage("player", "goblin_1", 10, can_crit=False)
+    assert threat_hit["damage"] == 10
+    assert threat_engine._evt005_party_threat["player"] == 10
+
+    # Support chooses the currently more threatening target and only applies control.
+    support_engine = EVT005BattleEngine("Тестовый герой")
+    support_engine._evt005_party_threat.update({"player": 5.0, "dinara": 40.0})
+    support_engine.balance["net_multi_target_chance"] = 0.0
+    support_engine.random.random = lambda: 0.0
+    support_engine.current_actor_id = "goblin_2"
+    destroyer_hp_before = support_engine.actors["goblin_1"]["hp"]
+    assert support_engine.goblin_ai_action("goblin_2")
+    assert support_engine.last_action_event["kind"] == "net"
+    assert support_engine.last_action_event["targets"] == ["dinara"]
+    assert support_engine.actors["dinara"]["stun_turns"] > 0
+    assert support_engine.actors["goblin_1"]["hp"] == destroyer_hp_before
+    assert support_engine.actors["goblin_1"]["stun_immunity_turns"] == 0
+    assert support_engine.actors["goblin_2"]["stun_immunity_turns"] == 0
+
+    # A netted target enables exactly one Destroyer combo reaction window.
+    support_engine.current_actor_id = "goblin_1"
+    support_engine.random.random = lambda: 1.0
+    try:
+        support_engine.goblin_ai_action("goblin_1")
+    except _EVT005ReactionPending:
+        pending = support_engine._evt005_pending_goblin_special
+        assert pending["kind"] == "combo"
+        combo_event = support_engine.resolve_reaction("blocked")
+    else:
+        raise AssertionError("Netted target did not trigger the single combo reaction window")
+    assert combo_event["goblin_special"] == "combo"
+    assert combo_event["reaction"] == "blocked"
+    assert "dinara" not in support_engine._evt005_combo_targets
+
+    # Destroyer can independently telegraph a crushing blow when the combo is unavailable.
+    crushing_engine = EVT005BattleEngine("Тестовый герой")
+    crushing_engine.current_actor_id = "goblin_1"
+    random_calls = [0]
+    def _crushing_random():
+        random_calls[0] += 1
+        return 0.0 if random_calls[0] == 1 else 1.0
+    crushing_engine.random.random = _crushing_random
+    try:
+        crushing_engine.goblin_ai_action("goblin_1")
+    except _EVT005ReactionPending:
+        assert crushing_engine._evt005_pending_goblin_special["kind"] == "crushing"
+        crushing_event = crushing_engine.resolve_reaction("miss")
+    else:
+        raise AssertionError("Destroyer did not open its crushing-blow reaction window")
+    assert crushing_event["goblin_special"] == "crushing"
+    assert crushing_event["damage"] > 0
 
     # Cooldowns are per actor and advance only on that actor's own turns.
     engine = EVT005BattleEngine("Тестовый воин", player_class="warrior")
@@ -3758,11 +3939,12 @@ def _evt005_battle_self_test():
     assert _evt005_active_actor_anchor("goblin_1") is None
     assert _evt005_active_actor_anchor(None) is None
 
-    # Goblin direct attack power: strength 11 gives 13.35 raw physical damage.
+    # Destroyer direct attack power: strength 13 and base attack 5.2 give 16.25 raw damage.
     engine = EVT005BattleEngine("Тестовый баланс")
     goblin = engine.actors["goblin_1"]
-    assert goblin["strength"] == 11
-    assert round(engine._physical_attack_value("goblin_1"), 2) == 13.35
+    assert goblin["strength"] == 13
+    assert goblin["max_hp"] == 72
+    assert round(engine._physical_attack_value("goblin_1"), 2) == 16.25
     goblin["crit_chance"] = 0.0
     player = engine.actors["player"]
     player["agility"] = 0.0
@@ -3775,8 +3957,8 @@ def _evt005_battle_self_test():
         engine, "goblin_1", "player", engine._physical_attack_value("goblin_1"),
         damage_type="physical", can_crit=False,
     )
-    assert hit["damage"] == 13
-    assert player["hp"] == hp_before - 13
+    assert hit["damage"] == 16
+    assert player["hp"] == hp_before - 16
 
     # HUD V2 geometry: enemy panels are separated and remain inside 960x540.
     enemy_one_hud = (690 - 73, 148, 146, 39)
@@ -5848,8 +6030,8 @@ def main():
                 ]
                 pygame.draw.polygon(surface, GOLD, marker)
 
-        draw_enemy_healthbar("goblin_1", pygame.Rect(568, 14, 184, 48), "ГОБЛИН 1")
-        draw_enemy_healthbar("goblin_2", pygame.Rect(760, 14, 188, 48), "ГОБЛИН 2")
+        draw_enemy_healthbar("goblin_1", pygame.Rect(568, 14, 184, 48), "РАЗРУШИТЕЛЬ")
+        draw_enemy_healthbar("goblin_2", pygame.Rect(760, 14, 188, 48), "ПОДДЕРЖКА")
 
         # This keeps HP labels clear of the character sprites.
 
@@ -6187,7 +6369,16 @@ def main():
             panel = pygame.Rect(WIDTH // 2 - 210, HEIGHT - 158, 420, 86)
             pygame.draw.rect(surface, (12, 16, 29), panel, border_radius=7)
             pygame.draw.rect(surface, GOLD if is_reaction else PANEL_OUTER_BORDER, panel, 2, border_radius=7)
-            heading = "БЛОК! ЛКМ / ENTER в золотой зоне" if is_reaction else "УДАР! ЛКМ / ENTER в золотой зоне"
+            _evt005_pending_special = (
+                getattr(battle_engine, "_evt005_pending_goblin_special", None) or {}
+            ) if is_reaction else {}
+            _evt005_special_kind = _evt005_pending_special.get("kind")
+            if _evt005_special_kind == "crushing":
+                heading = "СОКРУШИТЕЛЬНЫЙ УДАР! БЛОК / ENTER"
+            elif _evt005_special_kind == "combo":
+                heading = "СОВМЕСТНАЯ АТАКА! БЛОК / ENTER"
+            else:
+                heading = "БЛОК! ЛКМ / ENTER в золотой зоне" if is_reaction else "УДАР! ЛКМ / ENTER в золотой зоне"
             heading_s = small_font.render(heading, True, TEXT_COLOR)
             surface.blit(heading_s, heading_s.get_rect(center=(panel.centerx, panel.y + 17)))
             bar = pygame.Rect(panel.x + 22, panel.y + 46, panel.width - 44, 14)
@@ -6208,7 +6399,12 @@ def main():
             progress = min(1.0, max(0.0, challenge["elapsed"] / max(0.01, challenge["duration"])))
             marker_x = bar.x + int(bar.width * progress)
             pygame.draw.line(surface, (245, 245, 245), (marker_x, bar.y - 5), (marker_x, bar.bottom + 5), 3)
-            hint = "Идеальный блок откроет контратаку" if is_reaction else "Идеальный тайминг усиливает атаку"
+            if _evt005_special_kind == "combo":
+                hint = "Один точный блок сорвёт совместную атаку"
+            elif _evt005_special_kind == "crushing":
+                hint = "Успешная защита снизит урон сокрушительного удара"
+            else:
+                hint = "Идеальный блок откроет контратаку" if is_reaction else "Идеальный тайминг усиливает атаку"
             hint_s = tooltip_font.render(hint, True, GOLD)
             surface.blit(hint_s, hint_s.get_rect(center=(panel.centerx, panel.bottom - 8)))
 
@@ -6326,10 +6522,16 @@ def main():
             battle_message = f"Успешный блок. Получено {event.get('damage', 0)} урона."
         else:
             battle_message = f"Не удалось заблокировать. Получено {event.get('damage', 0)} урона."
+        special_label = {
+            "crushing": "СОКРУШИТЕЛЬНЫЙ УДАР",
+            "combo": "СОВМЕСТНАЯ АТАКА",
+        }.get(event.get("goblin_special"))
+        if special_label:
+            battle_message = f"{special_label}! {battle_message}"
         battle_message_timer = 1.8
         battle_goblin_bark.update({
             "actor_id": actor_id,
-            "text": random.choice(GOBLIN_ATTACK_LINES),
+            "text": special_label or random.choice(GOBLIN_ATTACK_LINES),
             "timer": 1.2,
         })
         if battle_engine.result:
@@ -8439,7 +8641,10 @@ def main():
                             "elapsed": 0.0, "duration": 1.15,
                         })
                         battle_turn_owner = actor_before
-                        action_event = {}
+                        _evt005_pending_special = (
+                            getattr(battle_engine, "_evt005_pending_goblin_special", None) or {}
+                        )
+                        action_event = {"goblin_special": _evt005_pending_special.get("kind")}
                     else:
                         battle_turn_owner = battle_engine.current_actor_id
                         action_event = battle_engine.last_action_event or {}
@@ -8449,12 +8654,14 @@ def main():
                     battle_message = ""
                     if actor_before in ("goblin_1", "goblin_2"):
                         goblin_bark_text = ""
-                        if action_event.get("kind") == "attack":
+                        if action_event.get("goblin_special") == "crushing":
+                            goblin_bark_text = "ГОТОВИТСЯ СОКРУШИТЕЛЬНЫЙ УДАР!"
+                        elif action_event.get("goblin_special") == "combo":
+                            goblin_bark_text = "СОВМЕСТНАЯ АТАКА!"
+                        elif action_event.get("kind") == "attack":
                             goblin_bark_text = random.choice(GOBLIN_ATTACK_LINES)
                         elif action_event.get("kind") == "net":
                             goblin_bark_text = "Лови их! Сеть летит в цель!"
-                        elif action_event.get("kind") == "inspire":
-                            goblin_bark_text = "Воодушевление! Гоблин защищён от стана."
                         if goblin_bark_text:
                             battle_goblin_bark.update({
                                 "actor_id": actor_before,
