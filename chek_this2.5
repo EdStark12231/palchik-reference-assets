@@ -1031,6 +1031,116 @@ def draw_wrapped_text(
     return y
 
 
+# EVT005_DIALOGUE_UX_V1_0
+_EVT005_DIALOGUE_HISTORY = []
+_EVT005_DIALOGUE_HISTORY_LAST = None
+_EVT005_DIALOGUE_HISTORY_LIMIT = 300
+
+
+def _evt005_record_dialogue_history(speaker, message):
+    global _EVT005_DIALOGUE_HISTORY_LAST
+    speaker_text = str(speaker or "Рассказчик").strip() or "Рассказчик"
+    message_text = str(message or "").strip()
+    if not message_text:
+        return
+    key = (speaker_text, message_text)
+    if key == _EVT005_DIALOGUE_HISTORY_LAST:
+        return
+    _EVT005_DIALOGUE_HISTORY.append({"speaker": speaker_text, "text": message_text})
+    if len(_EVT005_DIALOGUE_HISTORY) > _EVT005_DIALOGUE_HISTORY_LIMIT:
+        del _EVT005_DIALOGUE_HISTORY[:-_EVT005_DIALOGUE_HISTORY_LIMIT]
+    _EVT005_DIALOGUE_HISTORY_LAST = key
+
+
+def _evt005_clear_dialogue_history():
+    global _EVT005_DIALOGUE_HISTORY_LAST
+    _EVT005_DIALOGUE_HISTORY.clear()
+    _EVT005_DIALOGUE_HISTORY_LAST = None
+
+
+def _evt005_draw_dialogue_history(surface, speaker_font, small_font, scroll=0):
+    total = len(_EVT005_DIALOGUE_HISTORY)
+    shade = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+    shade.fill((4, 7, 14, 218))
+    surface.blit(shade, (0, 0))
+
+    panel = pygame.Rect(46, 28, WIDTH - 92, HEIGHT - 56)
+    pygame.draw.rect(surface, (15, 20, 34), panel, border_radius=8)
+    pygame.draw.rect(surface, PANEL_OUTER_BORDER, panel, width=2, border_radius=8)
+    pygame.draw.rect(surface, PANEL_INNER_BORDER, panel.inflate(-12, -12), width=1, border_radius=6)
+
+    title = speaker_font.render(f"ИСТОРИЯ ПРОЧИТАННОГО  [{total}]", True, GOLD)
+    surface.blit(title, (panel.x + 24, panel.y + 16))
+
+    close_rect = pygame.Rect(panel.right - 48, panel.y + 12, 30, 28)
+    pygame.draw.rect(surface, (42, 48, 62), close_rect, border_radius=4)
+    pygame.draw.rect(surface, GOLD, close_rect, width=1, border_radius=4)
+    close_text = speaker_font.render("X", True, TEXT_COLOR)
+    surface.blit(close_text, close_text.get_rect(center=close_rect.center))
+
+    visible_count = 6
+    max_scroll = max(0, total - visible_count)
+    scroll = max(0, min(int(scroll), max_scroll))
+    end_index = max(0, total - scroll)
+    start_index = max(0, end_index - visible_count)
+    entries = _EVT005_DIALOGUE_HISTORY[start_index:end_index]
+
+    content_top = panel.y + 58
+    row_height = 58
+    if not entries:
+        empty = small_font.render("Пока нет прочитанных реплик.", True, MUTED_COLOR)
+        surface.blit(empty, (panel.x + 25, content_top + 18))
+    else:
+        for row_index, entry in enumerate(entries):
+            row_y = content_top + row_index * row_height
+            row_rect = pygame.Rect(panel.x + 16, row_y, panel.width - 32, row_height - 4)
+            row_fill = (24, 31, 46) if row_index % 2 == 0 else (20, 27, 41)
+            pygame.draw.rect(surface, row_fill, row_rect, border_radius=4)
+            speaker_surface = speaker_font.render(entry["speaker"][:42], True, GOLD)
+            surface.blit(speaker_surface, (row_rect.x + 12, row_rect.y + 3))
+            text_lines = wrap_text(small_font, entry["text"], row_rect.width - 24)
+            if len(text_lines) > 2:
+                text_lines = text_lines[:2]
+                last = text_lines[-1]
+                while last and small_font.size(last + "…")[0] > row_rect.width - 24:
+                    last = last[:-1]
+                text_lines[-1] = last.rstrip() + "…"
+            text_y = row_rect.y + 27
+            for text_line in text_lines:
+                rendered = small_font.render(text_line, True, TEXT_COLOR)
+                surface.blit(rendered, (row_rect.x + 12, text_y))
+                text_y += rendered.get_height() + 1
+
+    footer = small_font.render(
+        "H / ESC - закрыть    ↑ / ↓ или колесо - прокрутка    PgUp / PgDn - страница    END - к последним",
+        True,
+        MUTED_COLOR,
+    )
+    surface.blit(footer, footer.get_rect(center=(panel.centerx, panel.bottom - 18)))
+
+
+def _evt005_dialogue_ux_self_test():
+    global _EVT005_DIALOGUE_HISTORY_LAST
+    old_entries = list(_EVT005_DIALOGUE_HISTORY)
+    old_last = _EVT005_DIALOGUE_HISTORY_LAST
+    try:
+        _evt005_clear_dialogue_history()
+        _evt005_record_dialogue_history("Динара", "Первая реплика.")
+        _evt005_record_dialogue_history("Динара", "Первая реплика.")
+        _evt005_record_dialogue_history("Игрок", "Ответ.")
+        assert len(_EVT005_DIALOGUE_HISTORY) == 2
+        assert _EVT005_DIALOGUE_HISTORY[0] == {"speaker": "Динара", "text": "Первая реплика."}
+        assert _EVT005_DIALOGUE_HISTORY[1] == {"speaker": "Игрок", "text": "Ответ."}
+        _evt005_clear_dialogue_history()
+        for index in range(_EVT005_DIALOGUE_HISTORY_LIMIT + 5):
+            _evt005_record_dialogue_history("Тест", f"Строка {index}")
+        assert len(_EVT005_DIALOGUE_HISTORY) == _EVT005_DIALOGUE_HISTORY_LIMIT
+        assert _EVT005_DIALOGUE_HISTORY[0]["text"] == "Строка 5"
+    finally:
+        _EVT005_DIALOGUE_HISTORY[:] = old_entries
+        _EVT005_DIALOGUE_HISTORY_LAST = old_last
+
+
 def draw_dialogue_panel(
     surface,
     speaker_font,
@@ -1106,6 +1216,14 @@ def draw_dialogue_panel(
 
     count = visible_character_count(message, elapsed)
     visible = message[:count]
+
+    # Small, persistent hints keep both dialogue shortcuts discoverable.
+    history_hint = speaker_font.render("H - история  |  CTRL - быстро", True, MUTED_COLOR)
+    surface.blit(history_hint, history_hint.get_rect(topright=(PANEL_X + PANEL_WIDTH - 24, PANEL_Y + 9)))
+
+    # Record only dialogue that has actually begun appearing on screen.
+    if count > 0 and allow_continue:
+        _evt005_record_dialogue_history(speaker, message)
 
     draw_wrapped_text(
         surface,
@@ -4351,6 +4469,9 @@ def main():
     scene8_enemy_spawn_elapsed = 0.0
     scene8_enemy_spawn_duration = 0.72
     running = True
+    dialogue_history_open = False
+    dialogue_history_scroll = 0
+    dialogue_fast_forward_elapsed = 0.0
 
     # --------------------------------------------------------
     # Единая последовательность вступительных диалогов
@@ -4567,7 +4688,7 @@ def main():
             story_line("Гоблин 1", "Кто-то вновь готовит сладкий рулет!"),
             story_line("Гоблин 2", "Мы первые ходим его сожрать!"),
             story_line("Гоблин 1", "Да! Да! Отдавайте сладкий рулет быстро!"),
-            story_line("Динара", "Ничего вы не получите! Бей их!", "Счастье"),
+            story_line("Динара", f"Ничего вы не получите! {player_name or 'Игрок'}, бей их!", "Счастье"),
             story_line("Рассказчик", "Вас дважды уговаривать не нужно."),
             story_line("Рассказчик", "Цель вашей жизни в данный момент — защитить честь Динары и будущее сладкого рулета."),
         ])
@@ -7375,6 +7496,17 @@ def main():
             story_line("Динара", "Корыто на улице.", "довольна"),
             story_line("Динара", "Снимай с себя эти обноски и ступай обмываться.", "Очень довольна"),
             story_line("Динара", "Я заштопаю твою рубаху.", "Очень довольна"),
+            # EVT005_DIALOGUE_RESTORE_V1_0_2: complete the authored transition before the bath-return sequence.
+            story_line("Рассказчик", "Вы послушно снимаете с себя обноски."),
+            story_line("Рассказчик", "В глубине души вам было крайне неловко."),
+            story_line("Рассказчик", "В конце концов, вы давно не дитя."),
+            story_line("Рассказчик", "И вполне можете себя обслужить самостоятельно."),
+            story_line("Рассказчик", "Правда..."),
+            story_pause(0.8),
+            story_line("Рассказчик", "Посиделки в корчме"),
+            story_line("Рассказчик", "И разграбление древних курганов"),
+            story_line("Рассказчик", "Казались вам более интересными занятиями"),
+            story_line("Рассказчик", "Нежели самообслуживание."),
         ]
         start_story_sequence(nodes, "scene2_return", background="room")
 
@@ -8547,6 +8679,8 @@ def main():
 
     while running:
         dt = min(clock.tick(FPS) / 1000.0, 0.05)
+        if dialogue_history_open:
+            dt = 0.0  # Pause gameplay and dialogue progression while history is open.
 
         # ----------------------------------------------------
         # Автоматические временные стадии
@@ -8839,6 +8973,30 @@ def main():
 
             elif event.type == pygame.KEYDOWN:
 
+                if dialogue_history_open:
+                    if event.key in (pygame.K_h, pygame.K_ESCAPE):
+                        dialogue_history_open = False
+                    elif event.key in (pygame.K_UP, pygame.K_PAGEUP):
+                        dialogue_history_scroll = min(
+                            max(0, len(_EVT005_DIALOGUE_HISTORY) - 6),
+                            dialogue_history_scroll + (6 if event.key == pygame.K_PAGEUP else 1),
+                        )
+                    elif event.key in (pygame.K_DOWN, pygame.K_PAGEDOWN):
+                        dialogue_history_scroll = max(
+                            0,
+                            dialogue_history_scroll - (6 if event.key == pygame.K_PAGEDOWN else 1),
+                        )
+                    elif event.key == pygame.K_HOME:
+                        dialogue_history_scroll = max(0, len(_EVT005_DIALOGUE_HISTORY) - 6)
+                    elif event.key == pygame.K_END:
+                        dialogue_history_scroll = 0
+                    continue
+
+                if event.key == pygame.K_h and stage != "name_input":
+                    dialogue_history_open = True
+                    dialogue_history_scroll = 0
+                    continue
+
                 if event.key == pygame.K_F2:
                     # F2 is a test shortcut only; normal story keeps the player's chosen name.
                     fast_travel_to_battle()
@@ -9080,9 +9238,26 @@ def main():
                         ):
                             player_name = candidate
 
+            elif event.type == pygame.MOUSEWHEEL:
+                if dialogue_history_open:
+                    dialogue_history_scroll = max(
+                        0,
+                        min(
+                            max(0, len(_EVT005_DIALOGUE_HISTORY) - 6),
+                            dialogue_history_scroll + (3 if event.y > 0 else -3),
+                        ),
+                    )
+                    continue
+
             elif event.type == pygame.MOUSEBUTTONDOWN:
 
                 if event.button != 1:
+                    continue
+
+                if dialogue_history_open:
+                    history_close_rect = pygame.Rect(WIDTH - 46 - 48, 28 + 12, 30, 28)
+                    if history_close_rect.collidepoint(event.pos):
+                        dialogue_history_open = False
                     continue
 
                 if stage == "scene7_dialogue":
@@ -9758,6 +9933,29 @@ def main():
                     0.0,
                     kitchen_notice_timer - dt
                 )
+
+        # EVT005_DIALOGUE_UX_V1_0: hold CTRL to fast-forward active dialogue lines.
+        _evt005_pressed = pygame.key.get_pressed()
+        _evt005_ctrl_held = (
+            _evt005_pressed[pygame.K_LCTRL]
+            or _evt005_pressed[pygame.K_RCTRL]
+        )
+        _evt005_fast_forward_stages = (
+            "narrator", "white_shake", "dinara_dialogue", "name_introduction",
+            "after_greeting", "class_dialogue", "class_confirmed",
+            "kitchen_dialogue", "story_dialogue", "scene7_dialogue",
+            "scene7_end", "scene8_dialogue",
+        )
+        if _evt005_ctrl_held and not dialogue_history_open and stage in _evt005_fast_forward_stages:
+            dialogue_fast_forward_elapsed += dt
+            if dialogue_fast_forward_elapsed >= 0.12:
+                dialogue_fast_forward_elapsed = 0.0
+                if stage == "scene7_end":
+                    finish_scene7()
+                else:
+                    advance_action()
+        else:
+            dialogue_fast_forward_elapsed = 0.0
 
         # ----------------------------------------------------
         # Отладочная информация о смене стадий
@@ -11146,6 +11344,14 @@ def main():
                         kitchen_dialogue_elapsed
                     )
 
+        if dialogue_history_open:
+            _evt005_draw_dialogue_history(
+                frame,
+                speaker_font,
+                tooltip_font,
+                dialogue_history_scroll,
+            )
+
         # ----------------------------------------------------
         # Вывод кадра
         # ----------------------------------------------------
@@ -11175,6 +11381,10 @@ def main():
 
 
 if __name__ == "__main__":
+    if "--dialogue-ux-self-test" in sys.argv:
+        _evt005_dialogue_ux_self_test()
+        print("EVT005 dialogue UX self-test: OK")
+        raise SystemExit(0)
     if "--assets-self-test" in sys.argv:
         _evt005_visual_asset_self_test()
         print("EVT005 visual atlas self-test: OK")
