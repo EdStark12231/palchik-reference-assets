@@ -8261,14 +8261,14 @@ def main():
             if kind == "end":
                 stage = "scene8_invasion_ready"
                 scene8_completed = True
-                print("[EVT005] Scene 8 completed; Scene 15 barbarian encounter is next.")
+                print("[EVT005] Scene 8 completed; Scene 9 barbarian encounter is next.")
                 return
             raise RuntimeError("Unknown Scene 8 event kind: " + repr(kind))
 
         scene8_current_line = None
         stage = "scene8_invasion_ready"
         scene8_completed = True
-        print("[EVT005] Scene 8 completed; Scene 15 barbarian encounter is next.")
+        print("[EVT005] Scene 8 completed; Scene 9 barbarian encounter is next.")
 
     def scene8_spawn_enemy(index, seconds=0.72):
         return {"kind": "enemy_spawn", "index": int(index), "seconds": float(seconds)}
@@ -8691,7 +8691,7 @@ def main():
     def finish_scene8():
         nonlocal stage
         stage = "scene8_invasion_ready"
-        print("[EVT005] Scene 8 is complete. Scene 15 barbarian sprites and battle are next.")
+        print("[EVT005] Scene 8 is complete. Scene 9 barbarian battle is next.")
 
     def finish_scene7():
         nonlocal stage, scene7_completed, scene7_elapsed
