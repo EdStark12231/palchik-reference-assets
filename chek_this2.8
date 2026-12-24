@@ -21,6 +21,31 @@ from evt005_postprocess import PostProcessRenderer
 PROJECT = Path(__file__).resolve().parents[1]
 
 ASSET_ROOT = Path(r"C:\Users\PC\Desktop\Спрайты для evt_005")
+# EVT005 Scene 6: source atlas and pygame.Rect tuples (x, y, width, height), 1536x1024.
+SCENE6_ATLAS_PATH = ASSET_ROOT / "items" / "Спрайт-лист уборки кухни в RPG_scene6_rgba.png"
+SCENE6_ATLAS_SIZE = (1536, 1024)
+SCENE6_ATLAS_RECTS = {
+    # Two different goblin corpse poses from the two atlas rows.
+    "corpses/primary/goblin_corpse_01.png": (10, 103, 155, 135),
+    "corpses/primary/goblin_corpse_02.png": (10, 266, 155, 114),
+    # Six broom animation frames, including the original sweeping arcs.
+    "broom/broom_frame_01.png": (858, 98, 95, 168),
+    "broom/broom_frame_02.png": (955, 98, 87, 168),
+    "broom/broom_frame_03.png": (1042, 98, 132, 176),
+    "broom/broom_frame_04.png": (1174, 98, 133, 183),
+    "broom/broom_frame_05.png": (1307, 98, 111, 175),
+    "broom/broom_frame_06.png": (1418, 98, 110, 170),
+    # Three dust puffs used by the existing sweep animation.
+    "effects/dust_puff_01.png": (860, 378, 115, 82),
+    "effects/dust_puff_02.png": (970, 376, 118, 82),
+    "effects/dust_puff_03.png": (1083, 376, 125, 82),
+    # Five dirt variants, mapped to the cleanup_state kind names.
+    "debris/mud.png": (15, 570, 160, 105),
+    "debris/blood.png": (180, 570, 160, 105),
+    "debris/crumbs.png": (340, 570, 170, 105),
+    "debris/eggshells.png": (515, 570, 155, 105),
+    "debris/flour.png": (675, 570, 150, 110),
+}
 
 ROOM_PATH = ASSET_ROOT / "room" / "Nordic Bedroom BG.png"
 KITCHEN_PATH = ASSET_ROOT / "room" / "Kitchen BG_dialogue 16x9-1.png"
@@ -4925,20 +4950,48 @@ def main():
     # EVT005 Scene 6 Phase 2: broom, sweeping and return.
     scene6_asset_root = Path(__file__).resolve().parents[1] / "assets" / "evt005_scene12_cleanup"
     scene6_sprite_cache = {}
+    scene6_atlas = None
+    try:
+        if SCENE6_ATLAS_PATH.is_file():
+            loaded_scene6_atlas = pygame.image.load(str(SCENE6_ATLAS_PATH))
+            if loaded_scene6_atlas.get_size() == SCENE6_ATLAS_SIZE:
+                scene6_atlas = loaded_scene6_atlas.convert_alpha()
+                if loaded_scene6_atlas.get_masks()[3] == 0:
+                    print("[EVT005] WARNING: Scene 6 atlas has no alpha channel; verify source PNG transparency.")
+                print("[EVT005] Scene 6 atlas loaded:", SCENE6_ATLAS_PATH)
+            else:
+                print("[EVT005] WARNING: Scene 6 atlas size mismatch:", loaded_scene6_atlas.get_size())
+        else:
+            print("[EVT005] WARNING: Scene 6 atlas not found:", SCENE6_ATLAS_PATH)
+    except (pygame.error, OSError) as scene6_atlas_error:
+        print("[EVT005] WARNING: Scene 6 atlas could not be loaded:", scene6_atlas_error)
 
     def scene6_sprite(relative_path):
         cached = scene6_sprite_cache.get(relative_path)
         if cached is not None:
             return cached
         asset_path = scene6_asset_root / relative_path
-        if not asset_path.is_file():
+        if asset_path.is_file():
+            try:
+                loaded = pygame.image.load(str(asset_path)).convert_alpha()
+            except (pygame.error, OSError):
+                loaded = None
+            if loaded is not None:
+                scene6_sprite_cache[relative_path] = loaded
+                return loaded
+
+        atlas_rect = SCENE6_ATLAS_RECTS.get(relative_path)
+        if scene6_atlas is None or atlas_rect is None:
             return None
         try:
-            loaded = pygame.image.load(str(asset_path)).convert_alpha()
-        except (pygame.error, OSError):
+            crop_rect = pygame.Rect(atlas_rect)
+            if not scene6_atlas.get_rect().contains(crop_rect):
+                return None
+            cropped = scene6_atlas.subsurface(crop_rect).copy().convert_alpha()
+        except (pygame.error, ValueError):
             return None
-        scene6_sprite_cache[relative_path] = loaded
-        return loaded
+        scene6_sprite_cache[relative_path] = cropped
+        return cropped
 
     def scene6_draw_broom_fallback(surface, rect, angle=0):
 
@@ -11597,6 +11650,50 @@ def main():
     sys.exit()
 
 
+
+def _evt005_scene6_atlas_self_test():
+    """Validate the Scene 6 source atlas and every crop used by cleanup rendering."""
+    if not SCENE6_ATLAS_PATH.is_file():
+        raise FileNotFoundError("Scene 6 atlas not found: " + str(SCENE6_ATLAS_PATH))
+
+    pygame.init()
+    try:
+        try:
+            pygame.display.set_mode((1, 1))
+        except pygame.error:
+            pass
+        atlas_source = pygame.image.load(str(SCENE6_ATLAS_PATH))
+        if atlas_source.get_size() != SCENE6_ATLAS_SIZE:
+            raise AssertionError(
+                "Scene 6 atlas dimensions are " + str(atlas_source.get_size())
+                + "; expected " + str(SCENE6_ATLAS_SIZE)
+            )
+        atlas = atlas_source.convert_alpha()
+        checked = 0
+        for relative_path, bounds in SCENE6_ATLAS_RECTS.items():
+            rect = pygame.Rect(bounds)
+            if not atlas.get_rect().contains(rect):
+                raise AssertionError("Crop outside atlas (expected x,y,width,height): " + relative_path + " " + str(bounds))
+            crop = atlas.subsurface(rect).copy().convert_alpha()
+            if crop.get_width() <= 1 or crop.get_height() <= 1:
+                raise AssertionError("Empty atlas crop: " + relative_path)
+            checked += 1
+        if atlas_source.get_masks()[3] == 0:
+            raise AssertionError("Generated Scene 6 atlas has no alpha channel.")
+        alpha_probe_points = ((1200, 70), (1300, 70), (1500, 70))
+        transparent_probe_count = sum(1 for point in alpha_probe_points if atlas.get_at(point).a == 0)
+        if transparent_probe_count < 2:
+            raise AssertionError("Checkerboard background probes were not transparent.")
+        for relative_path, bounds in SCENE6_ATLAS_RECTS.items():
+            crop = atlas.subsurface(pygame.Rect(bounds)).copy().convert_alpha()
+            opaque_count = pygame.mask.from_surface(crop, 16).count()
+            opaque_ratio = opaque_count / float(crop.get_width() * crop.get_height())
+            if opaque_count < 350 or opaque_ratio < 0.12 or opaque_ratio > 0.85:
+                raise AssertionError("Unexpected alpha coverage in crop: " + relative_path + " ratio=" + str(round(opaque_ratio, 3)))
+        print("EVT005 Scene 6 atlas self-test: OK (" + str(checked) + " crops, alpha matte verified, 1536x1024)")
+    finally:
+        pygame.quit()
+
 if __name__ == "__main__":
     if "--dialogue-ux-self-test" in sys.argv:
         _evt005_dialogue_ux_self_test()
@@ -11605,6 +11702,9 @@ if __name__ == "__main__":
     if "--assets-self-test" in sys.argv:
         _evt005_visual_asset_self_test()
         print("EVT005 visual atlas self-test: OK")
+        raise SystemExit(0)
+    if "--scene6-atlas-self-test" in sys.argv:
+        _evt005_scene6_atlas_self_test()
         raise SystemExit(0)
     if "--combat-self-test" in sys.argv:
         _evt005_battle_self_test()
