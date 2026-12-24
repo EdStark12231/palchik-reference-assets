@@ -4635,6 +4635,11 @@ def main():
     def story_shake(seconds=1.5):
         return {"kind": "shake", "duration": float(seconds)}
 
+    def story_fade(mode="out", seconds=0.85):
+        if mode not in ("in", "out"):
+            raise ValueError("Story fade mode must be 'in' or 'out'.")
+        return {"kind": "fade", "mode": mode, "duration": max(0.05, float(seconds))}
+
     def story_choice(prompt, options):
         return {"kind": "choice", "speaker": "Игрок", "text": prompt,
                 "options": options}
@@ -4774,7 +4779,7 @@ def main():
             story_index += 1
             story_elapsed = 0.0
             return
-        if kind in ("pause", "shake"):
+        if kind in ("pause", "shake", "fade"):
             duration = node.get("duration", 0.75)
             if story_elapsed < duration:
                 story_elapsed = duration
@@ -7714,14 +7719,16 @@ def main():
             story_line("Рассказчик", "И переводческое разграбление древних курганов"),
             story_line("Рассказчик", "Казались вам более интересными занятиями"),
             story_line("Рассказчик", "Нежели чем самообслуживание."),
+            story_fade("out", 0.85),
         ]
         start_story_sequence(nodes, "scene2_return", background="room")
 
     def begin_scene2_return_sequence():
         player_label = player_name.strip() or "Игрок"
         nodes = [
-            # Сцена 2: сценарная пауза перед возвращением изображения.
-            story_pause(0.9),
+            # Сцена 2: пауза и возвращение изображения из затемнения.
+            story_pause(0.75),
+            story_fade("in", 0.85),
             story_line("Рассказчик", "Вы помылись в бадье как смогли."),
             story_line("Рассказчик", "Через некоторое время"),
             story_line("Рассказчик", "Вы вернулись в дом."),
@@ -7766,18 +7773,17 @@ def main():
                             story_line("Рассказчик", "Вы гордо выпрямили спину уперев руки в бока"),
                             story_line("Рассказчик", "Демонстрируя свой отказ."),
                             story_line("Рассказчик", "Конечно не совсем было ясно, чего вы ожидали"),
-                            story_line("Рассказчик", "Но Динара посмеивалась, глядя на вас.", "Счастье"),
-                            story_line("Динара", "Ха-ха!", "Счастье"),
-                            story_line("Динара", "Да, я вижу. Твой папочка дал тебе хороший совет", "Счастье"),
-                            story_line("Динара", "Садись тогда на сундук и жди.", "Счастье"),
-                            story_line("Динара", "Я скоро закончу", "Счастье"),
+                            story_line("Рассказчик", "Но Динара посмеивалась, глядя на вас.", "смех"),
+                            story_line("Динара", "Ха-ха!", "смех"),
+                            story_line("Динара", "Да, я вижу. Твой папочка дал тебе хороший совет", "смех"),
+                            story_line("Динара", "Садись тогда на сундук и жди.", "смех"),
+                            story_line("Динара", "Я скоро закончу", "смех"),
                         ],
                     },
                 ],
             ),
-            # DOCX: «Экран затухает». Плавное затемнение ещё не реализовано
-            # в общем рендерере сюжетных последовательностей.
-            story_pause(0.8),
+            # DOCX: экран затухает перед переходом к кухне.
+            story_fade("out", 0.85),
         ]
         start_story_sequence(nodes, "scene3_intro", background="room")
 
@@ -7785,37 +7791,42 @@ def main():
         player_label = player_name.strip() or "Игрок"
         class_name = selected_class_data.get("name", "ВОИН") if selected_class_data else "ВОИН"
         class_line = {
-            "ПЛУТ": "Чтож, я не зря тебе сказала брать клинки, разбойник.",
-            "ПАЛАДИН": "Чтож, держи свой молот крепко, паладин, тебе сегодня понадобится.",
+            "ПЛУТ": "Вот и славно. Не зря я тебе сказала брать клинки, разбойник.",
+            "ПАЛАДИН": "Вот и славно. Что ж, держи свой молот крепко, паладин, тебе сегодня понадобится.",
             "МАГ": "Как хорошо, что ты владеешь магией... Вспоминай свои лучшие заклинания",
-            "ВОИН": "Надеюсь, твой мечь хорошо заточен, воин, и твои руки не дрогнут при виде врагов.",
-        }.get(class_name, "Надеюсь, ты справишься, герой.")
+            "ВОИН": "Надеюсь, твой меч хорошо заточен, воин, и твои руки не дрогнут при виде врагов.",
+        }.get(class_name, "Надеюсь, твой меч хорошо заточен, воин, и твои руки не дрогнут при виде врагов.")
         nodes = [
-            story_line("Рассказчик", "Воистину это самая просторная, чистая и, что немаловажно, уютная кухня, что вы когда-либо видели."),
-            story_line(player_label, "Так.. С чем говоришь нужно помочь?"),
+            story_line("Рассказчик", "Воистину это самая просторная и немало важно - уютная кухня, что вы когда-либо видели."),
+            story_line(player_label, "Так... С чем говоришь нужно помочь?", "удивление"),
             story_line("Динара", "Сладкий рулет.", "вопрос"),
+            story_line("Динара", "Забыл уже?", "вопрос"),
             story_line("Динара", "Ты должен помочь приготовить мне сладкий рулет.", "вопрос"),
-            story_line(player_label, "Вот как..."),
-            story_line(player_label, "Так с чего мы начнём?"),
-            story_line("Динара", "Ты должен будешь меня защищать", "вопрос"),
-            story_line(player_label, "Защищать??"),
-            story_line(player_label, "От кого мне тебя защищать?"),
-            story_line(player_label, "Боишься, что из яиц полезут драконы?"),
-            story_line("Динара", "Угу, Очень.", "base"),
+            story_line(player_label, "Вот значит как."),
+            story_line(player_label, "Тогда с чего мы начнём?"),
+            story_line("Динара", "Всё очень просто.", "base"),
+            story_line("Динара", "Я готовлю, ты стоишь рядышком, не мешаешься и защищаешь.", "base"),
+            story_line(player_label, "…"),
+            story_line(player_label, "От кого мне тебя тут защищать?"),
+            story_line(player_label, "Боишься, что из куриных яиц полезут драконы?", "base"),
+            story_line("Динара", "Угу, Очень боюсь.", "base"),
             story_line("Динара", "И как только ты догадался?", "base"),
-            story_line(player_label, "Ну это слишком очевидно!"),
+            story_line(player_label, "Слишком очевидно!"),
             story_line("Динара", "...", "base"),
             story_line("Динара", "Ты и правда особенный.", "base"),
             story_pause(0.9),
-            story_line("Динара", "Так уж вышло, что все вокруг наслышаны о моём мастерстве приготовления сладкого рулета", "base"),
-            story_line("Динара", "И все вокруг пытаются отобрать мой сладкий рулет.", "base"),
-            story_line("Динара", "Даже в процессе готовки", "base"),
+            story_line("Рассказчик", "Вы смотрите на девушку взглядом полного непонимания."),
+            story_line("Динара", "Слушай, так уж вышло - все вокруг наслышаны о моём легендарном сладком рулете", "base"),
+            story_line("Динара", "И все пытаются его стащить. Понимаешь?", "base"),
+            story_line("Динара", "Стащить мой сладкий рулет.", "base"),
+            story_line("Динара", "Даже в процессе готовки!", "base"),
             story_line(player_label, "..."),
-            story_line(player_label, "Хорошо, допустим..."),
-            story_line("Рассказчик", "Вам кажется, что над вами буквально стебутся."),
-            story_line("Рассказчик", "Вы не верите словам девушки и мысленно готовите себя"),
-            story_line("Рассказчик", "К очень увлекательному процессу."),
+            story_line(player_label, "Допустим..."),
+            story_line("Рассказчик", "Кажется над вам буквально стебутся."),
+            story_line("Рассказчик", "Вы допускаете что это правда, тем не менее…"),
             story_line("Рассказчик", "Тем не менее, по лицу девушки было видно, что говорит она вполне серьёзно."),
+            story_line(player_label, "Хорошо."),
+            story_line(player_label, "Убедила."),
             story_line("Динара", class_line, "base"),
         ]
         start_story_sequence(nodes, "scene4_kitchen", background="kitchen")
@@ -10559,6 +10570,17 @@ def main():
                         frame.blit(label, label.get_rect(midleft=(rect.x + 12, rect.centery)))
                 elif node.get("kind") == "pause":
                     pass
+                elif node.get("kind") == "fade":
+                    fade_duration = max(0.05, float(node.get("duration", 0.85)))
+                    fade_fraction = min(1.0, max(0.0, story_elapsed / fade_duration))
+                    fade_alpha = (
+                        int(255 * fade_fraction)
+                        if node.get("mode", "out") == "out"
+                        else int(255 * (1.0 - fade_fraction))
+                    )
+                    fade_surface = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+                    fade_surface.fill((0, 0, 0, fade_alpha))
+                    frame.blit(fade_surface, (0, 0))
 
         # ----------------------------------------------------
         # Первая тестовая боевая сцена
