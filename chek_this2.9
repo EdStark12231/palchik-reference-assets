@@ -498,9 +498,22 @@ KITCHEN_EXTRA_ITEM_REACTIONS = {
     },
     "dragon_head": {
         "first": [
-            "Да.. дела.. Ты знаешь, я сама добыла эту голову...",
-            "Даже не спрашивай.",
-            "Лучше верни её на место и принеси мне {requested}.",
+            {
+                "speaker": "Динара",
+                "text": "Да.. дела.. Ты знаешь, я сама добыла эту голову...",
+            },
+            {
+                "speaker": "Игрок",
+                "text": "...",
+            },
+            {
+                "speaker": "Динара",
+                "text": "Даже не спрашивай.",
+            },
+            {
+                "speaker": "Динара",
+                "text": "Лучше верни её на место и принеси мне {requested}.",
+            },
         ],
         "repeat_1": None,
         "repeat_2": None,
@@ -7285,14 +7298,21 @@ def main():
     # --------------------------------------------------------
 
     def make_kitchen_dialogue_lines(texts, emotion="base"):
-        return [
-            {
-                "speaker": "Динара",
-                "text": text,
-                "emotion": emotion,
-            }
-            for text in texts
-        ]
+        lines = []
+        for entry in texts:
+            if isinstance(entry, dict):
+                lines.append({
+                    "speaker": entry.get("speaker", "Динара"),
+                    "text": str(entry.get("text", "")),
+                    "emotion": entry.get("emotion", emotion),
+                })
+            else:
+                lines.append({
+                    "speaker": "Динара",
+                    "text": str(entry),
+                    "emotion": emotion,
+                })
+        return lines
 
     def add_kitchen_dough_if_unlocked():
         required_requests_done = set(KITCHEN_DOUGH_UNLOCK_AFTER).issubset(
@@ -7357,14 +7377,25 @@ def main():
         if not templates:
             templates = KITCHEN_UNIVERSAL_REMINDER
 
-        return [
-            line.format(
-                requested=requested_name,
-                item=item_name,
-                needed=needed_form,
-            )
-            for line in templates
-        ]
+        formatted = []
+        for line in templates:
+            if isinstance(line, dict):
+                entry = dict(line)
+                entry["text"] = str(entry.get("text", "")).format(
+                    requested=requested_name,
+                    item=item_name,
+                    needed=needed_form,
+                )
+                formatted.append(entry)
+            else:
+                formatted.append(
+                    str(line).format(
+                        requested=requested_name,
+                        item=item_name,
+                        needed=needed_form,
+                    )
+                )
+        return formatted
 
     def begin_kitchen_intro_dialogue():
         start_kitchen_dialogue(
