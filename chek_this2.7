@@ -4940,6 +4940,160 @@ def main():
         scene6_sprite_cache[relative_path] = loaded
         return loaded
 
+    def scene6_draw_broom_fallback(surface, rect, angle=0):
+
+        """Draw a pixel-style broom when optional Scene 6 sprite files are absent."""
+
+        width = max(16, int(rect.width))
+
+        height = max(24, int(rect.height))
+
+        broom_surface = pygame.Surface((width, height), pygame.SRCALPHA)
+
+
+
+        outline = (42, 29, 22)
+
+        wood = (139, 82, 42)
+
+        wood_light = (205, 145, 77)
+
+        straw = (190, 137, 52)
+
+        straw_light = (235, 190, 91)
+
+
+
+        handle_outer = [
+
+            (int(width * 0.63), int(height * 0.03)),
+
+            (int(width * 0.76), int(height * 0.09)),
+
+            (int(width * 0.43), int(height * 0.77)),
+
+            (int(width * 0.29), int(height * 0.70)),
+
+        ]
+
+        handle_inner = [
+
+            (int(width * 0.65), int(height * 0.06)),
+
+            (int(width * 0.71), int(height * 0.10)),
+
+            (int(width * 0.41), int(height * 0.73)),
+
+            (int(width * 0.35), int(height * 0.70)),
+
+        ]
+
+        pygame.draw.polygon(broom_surface, outline, handle_outer)
+
+        pygame.draw.polygon(broom_surface, wood, handle_inner)
+
+        pygame.draw.line(
+
+            broom_surface,
+
+            wood_light,
+
+            (int(width * 0.66), int(height * 0.12)),
+
+            (int(width * 0.40), int(height * 0.67)),
+
+            max(1, width // 14),
+
+        )
+
+
+
+        brush_outer = [
+
+            (int(width * 0.27), int(height * 0.66)),
+
+            (int(width * 0.48), int(height * 0.73)),
+
+            (int(width * 0.60), int(height * 0.80)),
+
+            (int(width * 0.43), int(height * 0.98)),
+
+            (int(width * 0.05), int(height * 0.91)),
+
+            (int(width * 0.12), int(height * 0.78)),
+
+        ]
+
+        brush_inner = [
+
+            (int(width * 0.28), int(height * 0.70)),
+
+            (int(width * 0.47), int(height * 0.76)),
+
+            (int(width * 0.55), int(height * 0.81)),
+
+            (int(width * 0.41), int(height * 0.93)),
+
+            (int(width * 0.10), int(height * 0.88)),
+
+            (int(width * 0.16), int(height * 0.79)),
+
+        ]
+
+        pygame.draw.polygon(broom_surface, outline, brush_outer)
+
+        pygame.draw.polygon(broom_surface, straw, brush_inner)
+
+        pygame.draw.line(
+
+            broom_surface,
+
+            wood,
+
+            (int(width * 0.22), int(height * 0.70)),
+
+            (int(width * 0.48), int(height * 0.77)),
+
+            max(2, width // 7),
+
+        )
+
+        for index in range(5):
+
+            start_x = int(width * (0.16 + index * 0.055))
+
+            start_y = int(height * (0.83 + index * 0.008))
+
+            end_x = int(width * (0.09 + index * 0.075))
+
+            end_y = int(height * (0.92 + (index % 2) * 0.015))
+
+            pygame.draw.line(
+
+                broom_surface,
+
+                straw_light,
+
+                (start_x, start_y),
+
+                (end_x, end_y),
+
+                max(1, width // 18),
+
+            )
+
+
+
+        if angle:
+
+            rotated = pygame.transform.rotate(broom_surface, float(angle))
+
+            surface.blit(rotated, rotated.get_rect(center=rect.center))
+
+        else:
+
+            surface.blit(broom_surface, rect.topleft)
+
     def finish_battle(result):
         nonlocal stage, battle_phase, battle_message, battle_selected_command
         nonlocal battle_story_bodies_visible, battle_story_goblins_visible
@@ -11191,27 +11345,68 @@ def main():
                         frame.blit(debris_scaled, debris_rect)
 
                 # The broom is issued in the Scene 6 dialogue and follows the player until returned.
+
                 broom = cleanup_state["broom"]
+
                 if not cleanup_state["broom_picked"] and broom["status"] in ("ground", "stored"):
+
+                    if broom["status"] == "stored":
+
+                        broom_x, broom_y = cleanup_state["broom_home"]
+
+                    else:
+
+                        broom_x, broom_y = broom["x"], broom["y"]
+
                     broom_image = scene6_sprite("broom/broom_frame_01.png")
+
                     if broom_image is not None:
+
                         broom_scaled = pygame.transform.scale(broom_image, (34, 64))
-                        if broom["status"] == "stored":
-                            broom_x, broom_y = cleanup_state["broom_home"]
-                        else:
-                            broom_x, broom_y = broom["x"], broom["y"]
+
                         broom_rect = broom_scaled.get_rect(
+
                             midbottom=(int(broom_x), int(broom_y))
+
                         )
+
                         frame.blit(broom_scaled, broom_rect)
-                        if broom["status"] == "ground":
-                            broom_label = tooltip_font.render("МЕТЛА", True, GOLD)
-                            frame.blit(broom_label, broom_label.get_rect(center=(int(broom_x), int(broom_y - 78))))
+
+                    else:
+
+                        broom_fallback_rect = pygame.Rect(
+
+                            int(broom_x - 17), int(broom_y - 64), 34, 64
+
+                        )
+
+                        scene6_draw_broom_fallback(frame, broom_fallback_rect, angle=90)
+
+                    if broom["status"] == "ground":
+
+                        broom_label = tooltip_font.render("МЕТЛА", True, GOLD)
+
+                        frame.blit(broom_label, broom_label.get_rect(center=(int(broom_x), int(broom_y - 78))))
+
                 elif cleanup_state["broom_picked"]:
+
                     held_broom = scene6_sprite("broom/broom_frame_06.png")
+
                     if held_broom is not None:
+
                         held_scaled = pygame.transform.scale(held_broom, (28, 54))
+
                         frame.blit(held_scaled, (int(player_foot_x + 18), int(player_foot_y - 72)))
+
+                    else:
+
+                        held_broom_rect = pygame.Rect(
+
+                            int(player_foot_x + 18), int(player_foot_y - 72), 28, 54
+
+                        )
+
+                        scene6_draw_broom_fallback(frame, held_broom_rect, angle=-12)
 
                 # Six-frame sweeping motion and a short dust puff at the selected debris spot.
                 sweep_id = cleanup_state["sweep_target"]
@@ -11221,9 +11416,23 @@ def main():
                     if sweep_item is not None:
                         frame_number = min(6, max(1, int(sweep_elapsed // 125) + 1))
                         sweep_broom = scene6_sprite(f"broom/broom_frame_{frame_number:02d}.png")
+
                         if sweep_broom is not None:
+
                             sweep_scaled = pygame.transform.scale(sweep_broom, (42, 78))
+
                             frame.blit(sweep_scaled, (int(sweep_item["x"] - 20), int(sweep_item["y"] - 80)))
+
+                        else:
+
+                            sweep_broom_rect = pygame.Rect(
+
+                                int(sweep_item["x"] - 20), int(sweep_item["y"] - 80), 42, 78
+
+                            )
+
+                            scene6_draw_broom_fallback(frame, sweep_broom_rect, angle=24)
+
                         dust_number = min(3, max(1, int(sweep_elapsed // 300) + 1))
                         dust_image = scene6_sprite(f"effects/dust_puff_{dust_number:02d}.png")
                         if dust_image is not None:
