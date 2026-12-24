@@ -7307,8 +7307,11 @@ def main():
         lines = []
         for entry in texts:
             if isinstance(entry, dict):
+                speaker = entry.get("speaker", "Динара")
+                if speaker == "Игрок":
+                    speaker = player_name or "Игрок"
                 lines.append({
-                    "speaker": entry.get("speaker", "Динара"),
+                    "speaker": speaker,
                     "text": str(entry.get("text", "")),
                     "emotion": entry.get("emotion", emotion),
                 })
