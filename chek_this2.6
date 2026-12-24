@@ -3,6 +3,7 @@ import sys
 import math
 import random
 import pygame
+from evt005_postprocess import PostProcessRenderer
 
 
 # ============================================================
@@ -1619,39 +1620,28 @@ def draw_eye_reveal(surface, elapsed):
 # ТРЯСКА ВСЕГО КАДРА
 # ============================================================
 
-def draw_shaken_frame(screen, frame, elapsed):
-    """
-    Смещается готовый кадр целиком:
-    фон, диалоговая панель, текст и все остальные элементы.
-    """
-
+def compose_shaken_frame(frame, elapsed):
+    """Compose the existing full-frame shake before shader post-processing."""
     offset_x = round(
         math.sin(elapsed * SHAKE_SPEED_X) * SHAKE_INTENSITY
     )
-
     offset_y = round(
         math.cos(elapsed * SHAKE_SPEED_Y) * SHAKE_INTENSITY
     )
 
     canvas = pygame.Surface(
-        (
-            WIDTH + SHAKE_MARGIN * 2,
-            HEIGHT + SHAKE_MARGIN * 2
-        )
+        (WIDTH + SHAKE_MARGIN * 2, HEIGHT + SHAKE_MARGIN * 2)
     )
-
     canvas.fill(WHITE)
     canvas.blit(frame, (SHAKE_MARGIN, SHAKE_MARGIN))
 
-    screen.fill(WHITE)
-
-    screen.blit(
+    output = pygame.Surface((WIDTH, HEIGHT))
+    output.fill(WHITE)
+    output.blit(
         canvas,
-        (
-            -SHAKE_MARGIN + offset_x,
-            -SHAKE_MARGIN + offset_y
-        )
+        (-SHAKE_MARGIN + offset_x, -SHAKE_MARGIN + offset_y)
     )
+    return output
 
 
 # ============================================================
@@ -4181,7 +4171,23 @@ def _evt005_visual_asset_self_test():
 def main():
     pygame.init()
 
-    screen = pygame.display.set_mode((WIDTH, HEIGHT))
+    postprocess = None
+    if "--no-postprocess" in sys.argv:
+        screen = pygame.display.set_mode((WIDTH, HEIGHT))
+    else:
+        pygame.display.gl_set_attribute(pygame.GL_CONTEXT_MAJOR_VERSION, 3)
+        pygame.display.gl_set_attribute(pygame.GL_CONTEXT_MINOR_VERSION, 3)
+        pygame.display.gl_set_attribute(
+            pygame.GL_CONTEXT_PROFILE_MASK,
+            pygame.GL_CONTEXT_PROFILE_CORE
+        )
+        screen = pygame.display.set_mode(
+            (WIDTH, HEIGHT), pygame.OPENGL | pygame.DOUBLEBUF
+        )
+        postprocess = PostProcessRenderer(
+            (WIDTH, HEIGHT),
+            Path(__file__).with_name("evt005_shader_settings.json")
+        )
     pygame.display.set_caption(
         "PALCHIK — EVT_005: Найди сладкий рулет"
     )
@@ -11356,12 +11362,9 @@ def main():
         # Вывод кадра
         # ----------------------------------------------------
 
+        output_frame = frame
         if stage == "white_shake":
-            draw_shaken_frame(
-                screen,
-                frame,
-                white_elapsed
-            )
+            output_frame = compose_shaken_frame(frame, white_elapsed)
         elif (
             stage == "story_dialogue"
             and story_nodes
@@ -11369,13 +11372,18 @@ def main():
             and story_nodes[story_index].get("kind") == "shake"
             and story_elapsed < float(story_nodes[story_index].get("duration", 1.5))
         ):
-            draw_shaken_frame(screen, frame, story_elapsed)
+            output_frame = compose_shaken_frame(frame, story_elapsed)
+
+        if postprocess is not None:
+            postprocess.render(output_frame)
         else:
-            screen.blit(frame, (0, 0))
+            screen.blit(output_frame, (0, 0))
 
         pygame.display.flip()
 
     pygame.key.stop_text_input()
+    if postprocess is not None:
+        postprocess.close()
     pygame.quit()
     sys.exit()
 
