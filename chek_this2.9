@@ -54,11 +54,9 @@ CHIBI_PATH = SWEETY_DIR / "chibi.png"
 KITCHEN_ITEMS_PATH_1 = ASSET_ROOT / "items" / "Kitchen Props Sheet.png"
 KITCHEN_ITEMS_PATH_2 = ASSET_ROOT / "items" / "Kitchen Props Sheet 2.png"
 CHAR_DIR = ASSET_ROOT / "Char"
-GOBLIN_PATH = CHAR_DIR / "Goblin Base.png"
-
-# Проверенные границы Goblin Base.png.
-GOBLIN_SOURCE_SIZE = (2352, 3520)
-GOBLIN_CROP_RECT = (33, 507, 2079, 2725)
+# GOBLIN_GIF_FRAMES_V100
+GOBLIN_PATH = CHAR_DIR / "test_goblin.gif"
+GOBLIN_FRAMES_DIR = CHAR_DIR / "test_goblin_frames"
 GOBLIN_DISPLAY_MAX_SIZE = (150, 198)
 FONT_PATH = ASSET_ROOT / "shtxt" / "arcade.ttf"
 
@@ -1540,39 +1538,49 @@ def load_class_images():
 
     return result
 
-def load_goblin_base():
-    """Загрузить и обрезать базовое изображение гоблина."""
+def load_goblin_animation():
+    """Load original test_goblin GIF frames after external alpha extraction."""
     if not GOBLIN_PATH.is_file():
-        raise FileNotFoundError(
-            f"Не найден спрайт гоблина: {GOBLIN_PATH}"
-        )
+        raise FileNotFoundError("Original goblin GIF not found: " + str(GOBLIN_PATH))
+    if not GOBLIN_FRAMES_DIR.is_dir():
+        raise FileNotFoundError("Processed goblin GIF frames not found: " + str(GOBLIN_FRAMES_DIR))
+    frame_paths = sorted(GOBLIN_FRAMES_DIR.glob("frame_*.png"))
+    if not frame_paths:
+        raise RuntimeError("No PNG frames found in the processed goblin GIF folder.")
+    duration_path = GOBLIN_FRAMES_DIR / "frame_durations_ms.txt"
+    if not duration_path.is_file():
+        raise FileNotFoundError("Goblin GIF frame-duration manifest not found: " + str(duration_path))
+    durations_ms = [int(value.strip()) for value in duration_path.read_text(encoding="ascii").splitlines() if value.strip()]
+    if len(durations_ms) != len(frame_paths):
+        raise ValueError("Goblin GIF frame count does not match its duration manifest.")
+    frames = []
+    for frame_path in frame_paths:
+        source = load_image(frame_path)
+        visible = source.get_bounding_rect()
+        if visible.width <= 0 or visible.height <= 0:
+            raise ValueError("No visible goblin pixels in frame: " + str(frame_path))
+        # Keep the common union crop from the GIF preprocessor to prevent animation jitter.
+        frames.append(fit_image(source, *GOBLIN_DISPLAY_MAX_SIZE))
+    durations = [max(0.02, min(2.0, value / 1000.0)) for value in durations_ms]
+    return frames, durations
 
-    source = load_image(GOBLIN_PATH)
 
-    if source.get_size() != GOBLIN_SOURCE_SIZE:
-        raise ValueError(
-            "Неожиданный размер Goblin Base.png: "
-            f"{source.get_size()}, ожидался {GOBLIN_SOURCE_SIZE}."
-        )
-
-    crop_rect = pygame.Rect(GOBLIN_CROP_RECT)
-
-    if not source.get_rect().contains(crop_rect):
-        raise ValueError(
-            "Область обрезки гоблина выходит за границы изображения."
-        )
-
-    character = source.subsurface(crop_rect).copy()
-    visible_bounds = character.get_bounding_rect()
-
-    if visible_bounds.width <= 0 or visible_bounds.height <= 0:
-        raise ValueError(
-            "В области Goblin Base.png не найден персонаж."
-        )
-
-    character = character.subsurface(visible_bounds).copy()
-
-    return fit_image(character, *GOBLIN_DISPLAY_MAX_SIZE)
+def _evt005_goblin_animation_self_test():
+    pygame.init()
+    pygame.display.set_mode((1, 1))
+    try:
+        frames, durations = load_goblin_animation()
+        assert len(frames) >= 1, "No goblin GIF frames loaded."
+        assert len(frames) == len(durations), "GIF frame/duration count mismatch."
+        first_size = frames[0].get_size()
+        assert all(frame.get_size() == first_size for frame in frames), "GIF frame sizes are inconsistent."
+        assert all(frame.get_masks()[3] != 0 for frame in frames), "Goblin frames have no alpha channel."
+        assert all(frame.get_at((0, 0)).a == 0 for frame in frames), "Background was not removed from the GIF frame corners."
+        assert all(frame.get_bounding_rect().width > 0 and frame.get_bounding_rect().height > 0 for frame in frames), "An empty goblin frame was found."
+        assert all(duration > 0 for duration in durations), "Invalid GIF frame duration."
+        print("EVT005 Goblin GIF self-test: OK (" + str(len(frames)) + " frames, " + str(first_size) + ", alpha verified)")
+    finally:
+        pygame.quit()
 
 # ============================================================
 # ПЕРСОНАЖ
@@ -4243,7 +4251,8 @@ def main():
     scene6_prop_sprites = load_scene6_prop_sprites()
     emotions = load_dinara()
     class_images = load_class_images()
-    goblin_base_image = load_goblin_base()
+    goblin_animation_frames, goblin_frame_durations = load_goblin_animation()
+    goblin_base_image = goblin_animation_frames[0]
     visual_assets = load_evt005_visual_assets()
     battle_portraits = visual_assets["portraits"]
     visual_assets["menu_custom_icons"] = {
@@ -4307,6 +4316,7 @@ def main():
             "state": "waiting",
             "position": None,
             "animation_elapsed": 0.0,
+            "frame_index": 0,
         },
         {
             "id": "goblin_2",
@@ -4315,8 +4325,15 @@ def main():
             "state": "waiting",
             "position": None,
             "animation_elapsed": 0.0,
+            "frame_index": 0,
         },
     ]
+
+
+    def current_goblin_frame(index):
+        combatant = goblin_combatants[index]
+        frame_index = int(combatant.get("frame_index", 0)) % len(goblin_animation_frames)
+        return goblin_animation_frames[frame_index]
     battle_phase = "not_started"
     battle_turn_owner = None
     battle_round = 0
@@ -8894,6 +8911,17 @@ def main():
         dt = min(clock.tick(FPS) / 1000.0, 0.05)
         if dialogue_history_open:
             dt = 0.0  # Pause gameplay and dialogue progression while history is open.
+        if dt > 0.0 and len(goblin_animation_frames) > 1:
+            for _goblin_anim in goblin_combatants:
+                _goblin_anim["animation_elapsed"] += dt
+                _advance_guard = 0
+                while _goblin_anim["animation_elapsed"] >= goblin_frame_durations[_goblin_anim["frame_index"]]:
+                    _goblin_anim["animation_elapsed"] -= goblin_frame_durations[_goblin_anim["frame_index"]]
+                    _goblin_anim["frame_index"] = (_goblin_anim["frame_index"] + 1) % len(goblin_animation_frames)
+                    _advance_guard += 1
+                    if _advance_guard > len(goblin_animation_frames) * 2:
+                        _goblin_anim["animation_elapsed"] = 0.0
+                        break
 
         # ----------------------------------------------------
         # Автоматические временные стадии
@@ -10504,11 +10532,12 @@ def main():
                 goblin_positions = ((700, 430), (850, 430))
                 for index, goblin in enumerate(goblin_combatants):
                     if battle_story_bodies_visible:
+                        # Dead bodies keep the same original goblin art, frozen on frame zero.
                         body = pygame.transform.rotate(goblin["image"], 90)
                         rect = body.get_rect(midbottom=goblin_positions[index])
                         frame.blit(body, rect)
                     elif index < 2:
-                        draw_ground_character(frame, goblin["image"], *goblin_positions[index])
+                        draw_ground_character(frame, current_goblin_frame(index), *goblin_positions[index])
 
             if story_nodes and story_index < len(story_nodes):
                 node = story_nodes[story_index]
@@ -10657,15 +10686,15 @@ def main():
                         )
 
                     if enemy["alive"]:
-                        draw_ground_character(frame, goblin_base_image, *enemy_slots[enemy_index])
+                        draw_ground_character(frame, current_goblin_frame(enemy_index), *enemy_slots[enemy_index])
 
                 draw_battle_status_vfx(
                     frame, battle_engine, visual_assets, battle_status_vfx_elapsed,
                     {
                         "player": player_battle_image,
                         "dinara": kitchen_dinara_image,
-                        "goblin_1": goblin_base_image,
-                        "goblin_2": goblin_base_image,
+                        "goblin_1": current_goblin_frame(0),
+                        "goblin_2": current_goblin_frame(1),
                     },
                     {
                         "player": (190, 390),
@@ -10678,8 +10707,8 @@ def main():
                 _evt005_ux313_actor_layout = {
                     "player": (player_battle_image, (190, 390)),
                     "dinara": (kitchen_dinara_image, (375, 390)),
-                    "goblin_1": (goblin_base_image, enemy_slots[0]),
-                    "goblin_2": (goblin_base_image, enemy_slots[1]),
+                    "goblin_1": (current_goblin_frame(0), enemy_slots[0]),
+                    "goblin_2": (current_goblin_frame(1), enemy_slots[1]),
                 }
                 for _evt005_ux313_popup in tuple(battle_hud_damage_popups):
                     _evt005_ux313_layout = _evt005_ux313_actor_layout.get(
@@ -11367,10 +11396,9 @@ def main():
                     if cleanup_corpse["status"] == "delivered":
                         continue
                     corpse_index = cleanup_corpse["index"]
-                    corpse_image = scene6_sprite(
-                        f"corpses/primary/goblin_corpse_{corpse_index + 1:02d}.png"
-                    )
-                    if corpse_image is None and 0 <= corpse_index < len(goblin_combatants):
+                    # Use the same original goblin asset as the battle, frozen at frame zero.
+                    corpse_image = None
+                    if 0 <= corpse_index < len(goblin_combatants):
                         corpse_image = pygame.transform.rotate(
                             goblin_combatants[corpse_index]["image"], 90
                         )
@@ -11705,6 +11733,9 @@ if __name__ == "__main__":
         raise SystemExit(0)
     if "--scene6-atlas-self-test" in sys.argv:
         _evt005_scene6_atlas_self_test()
+        raise SystemExit(0)
+    if "--goblin-animation-self-test" in sys.argv:
+        _evt005_goblin_animation_self_test()
         raise SystemExit(0)
     if "--combat-self-test" in sys.argv:
         _evt005_battle_self_test()
