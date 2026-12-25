@@ -7003,9 +7003,7 @@ def main():
         # EVT005_HUD_FINISHING_V2
         if battle_engine is None:
             return
-        if is_barbarian_battle():
-            draw_barbarian_battle_hud(surface)
-            return
+        barbarian_mode = is_barbarian_battle()
         # EVT005_HUD_UX_V3_1_1_RADIAL_STATE
         _evt005_ux31_state = getattr(draw_battle_hud, "_evt005_ux31_radial_state", None)
         if _evt005_ux31_state is None:
@@ -7106,10 +7104,13 @@ def main():
         draw_hud_panel(party_panel)
         pygame.draw.line(surface, (70, 79, 93), (party_panel.x + 8, party_panel.y + 39),
                          (party_panel.right - 8, party_panel.y + 39), 1)
-        party_rows = (
-            ("player", player_label, battle_engine.player_class),
-            ("dinara", "ДИНАРА", "dinara"),
-        )
+        if barbarian_mode:
+            party_rows = (("player", player_label, battle_engine.player_class),)
+        else:
+            party_rows = (
+                ("player", player_label, battle_engine.player_class),
+                ("dinara", "ДИНАРА", "dinara"),
+            )
         for row_index, (actor_id, actor_label, portrait_key) in enumerate(party_rows):
             combatant = battle_engine.actors[actor_id]
             row_y = party_panel.y + 4 + row_index * 35
@@ -7166,7 +7167,12 @@ def main():
                 if 0 <= battle_selected_command < len(ally_ids) else None
             )
             focused_ally_id = hovered_ally_id or keyboard_ally_id
-            for ally_id, row_y in (("player", party_panel.y + 4), ("dinara", party_panel.y + 39)):
+            ally_row_layout = (
+                (("player", party_panel.y + 4),)
+                if barbarian_mode else
+                (("player", party_panel.y + 4), ("dinara", party_panel.y + 39))
+            )
+            for ally_id, row_y in ally_row_layout:
                 if not battle_engine.alive(ally_id):
                     continue
                 row_rect = pygame.Rect(party_panel.x + 5, row_y, party_panel.width - 10, 30)
@@ -7174,7 +7180,10 @@ def main():
                     pygame.draw.rect(surface, GOLD, row_rect, 1, border_radius=4)
 
         # Shared potion is a small utility chip, not a separate dashboard panel.
-        potion_rect = pygame.Rect(350, 24, 72, 32)
+        potion_rect = (
+            pygame.Rect(12, 98, 92, 32) if barbarian_mode
+            else pygame.Rect(350, 24, 72, 32)
+        )
         draw_hud_panel(potion_rect, (170, 91, 112), radius=5)
         flask_points = (
             (potion_rect.x + 12, potion_rect.y + 12),
@@ -7190,35 +7199,52 @@ def main():
         draw_hud_text(tooltip_font, f"×{max(0, int(battle_engine.potion_count))}",
                       (potion_rect.x + 33, potion_rect.y + 7), GOLD)
 
-        # A quiet turn chip keeps the group-turn rule visible without a large banner.
-        turn_rect = pygame.Rect(430, 18, 128, 44)
+        # The goblin and barbarian encounters share the same HUD language.
         current_actor = battle_engine.current_actor_id
-        enemy_phase = current_actor in ("goblin_1", "goblin_2")
-        turn_accent = (190, 83, 78) if enemy_phase else GOLD
-        # V2.5: short pulse makes the active-actor handoff visible without a new overlay.
-        turn_pulse = min(1.0, max(0.0, battle_hud_transition["timer"] / 0.78))
-        if turn_pulse > 0.0:
-            pulse_layer = pygame.Surface(
-                (turn_rect.width + 12, turn_rect.height + 12), pygame.SRCALPHA
-            )
-            pulse_alpha = int(92 * turn_pulse)
-            pygame.draw.rect(
-                pulse_layer, (*turn_accent, pulse_alpha), pulse_layer.get_rect(),
-                2, border_radius=9,
-            )
-            surface.blit(pulse_layer, (turn_rect.x - 6, turn_rect.y - 6))
-        draw_hud_panel(turn_rect, turn_accent, radius=5)
+        enemy_actor_ids = (
+            ("barbarian_destroyer", "barbarian_berserker", "undead_khajiit", "barbarian_leader")
+            if barbarian_mode else ("goblin_1", "goblin_2")
+        )
+        enemy_phase = current_actor in enemy_actor_ids
         round_number = int(getattr(battle_engine, "group_round", 1))
-        if current_actor == "player":
-            turn_caption = player_label
-        elif current_actor == "dinara":
-            turn_caption = "ДИНАРА"
-        elif enemy_phase:
-            turn_caption = "ПРОТИВНИКИ"
+        if barbarian_mode:
+            turn_rect = pygame.Rect(350, 78, 598, 28)
+            phase_number = int(getattr(battle_engine, "phase", 1))
+            phase_caption = "ФАЗА II · ПРЕДВОДИТЕЛЬ" if phase_number == 2 else "ФАЗА I · НЕЖИТЬ"
+            if current_actor == "player":
+                turn_caption = "ХОД ГЕРОЯ"
+            else:
+                active_actor = battle_engine.actors.get(current_actor, {})
+                turn_caption = "ХОД: " + str(active_actor.get("name", "ПРОТИВНИК")).upper()
+            turn_text = f"{phase_caption}  ·  РАУНД {round_number}  ·  {turn_caption}"
+            draw_hud_panel(turn_rect, (190, 83, 78) if enemy_phase else GOLD, radius=5)
+            draw_centered_text(surface, small_font, turn_text, GOLD, turn_rect.center)
         else:
-            turn_caption = "ПЕРЕХОД"
-        draw_hud_text(small_font, f"РАУНД {round_number}", (turn_rect.x + 10, turn_rect.y + 5), GOLD)
-        draw_hud_text(tooltip_font, f"ХОД: {turn_caption}", (turn_rect.x + 10, turn_rect.y + 21), TEXT_COLOR)
+            turn_rect = pygame.Rect(430, 18, 128, 44)
+            turn_accent = (190, 83, 78) if enemy_phase else GOLD
+            # V2.5: short pulse makes the active-actor handoff visible without a new overlay.
+            turn_pulse = min(1.0, max(0.0, battle_hud_transition["timer"] / 0.78))
+            if turn_pulse > 0.0:
+                pulse_layer = pygame.Surface(
+                    (turn_rect.width + 12, turn_rect.height + 12), pygame.SRCALPHA
+                )
+                pulse_alpha = int(92 * turn_pulse)
+                pygame.draw.rect(
+                    pulse_layer, (*turn_accent, pulse_alpha), pulse_layer.get_rect(),
+                    2, border_radius=9,
+                )
+                surface.blit(pulse_layer, (turn_rect.x - 6, turn_rect.y - 6))
+            draw_hud_panel(turn_rect, turn_accent, radius=5)
+            if current_actor == "player":
+                turn_caption = player_label
+            elif current_actor == "dinara":
+                turn_caption = "ДИНАРА"
+            elif enemy_phase:
+                turn_caption = "ПРОТИВНИКИ"
+            else:
+                turn_caption = "ПЕРЕХОД"
+            draw_hud_text(small_font, f"РАУНД {round_number}", (turn_rect.x + 10, turn_rect.y + 5), GOLD)
+            draw_hud_text(tooltip_font, f"ХОД: {turn_caption}", (turn_rect.x + 10, turn_rect.y + 21), TEXT_COLOR)
 
         def actor_status_entries(actor_id):
             combatant = battle_engine.actors[actor_id]
@@ -7276,7 +7302,10 @@ def main():
                         "poison": "Периодический урон в начале хода, игнорирует защиту.",
                         "bleed": "Периодический урон в начале хода, игнорирует защиту.",
                         "stun": "Персонаж пропускает ход, пока действует оглушение.",
-                        "hidden": "Гоблины не могут выбрать этого персонажа целью.",
+                        "hidden": (
+                            "Противники не могут выбрать этого персонажа целью."
+                            if barbarian_mode else "Гоблины не могут выбрать этого персонажа целью."
+                        ),
                         "faith_shield": "Снижает физический и магический урон до исчерпания зарядов.",
                         "taunt": "Противники под действием провокации атакуют выбранную цель.",
                         "arcane": "Временной разлом задерживает следующее действие цели.",
@@ -7356,7 +7385,8 @@ def main():
                         )
 
         # Status icons remain close to their owner, but are kept visually secondary.
-        for party_index, party_actor_id in enumerate(("player", "dinara")):
+        party_actor_ids = ("player",) if barbarian_mode else ("player", "dinara")
+        for party_index, party_actor_id in enumerate(party_actor_ids):
             draw_actor_status_icons(
                 party_actor_id, party_panel.x + 232, party_panel.y + 10 + party_index * 35, 12, 5
             )
@@ -7370,9 +7400,12 @@ def main():
         )
         if battle_engine.current_actor_id in ("player", "dinara"):
             hover_pos = pygame.mouse.get_pos()
-            target_hover_hitboxes = _evt005_enemy_target_hitboxes(
-                keyboard_enemy_ids, goblin_base_image
-            )
+            if barbarian_mode:
+                target_hover_hitboxes = barbarian_enemy_target_hitboxes(keyboard_enemy_ids)
+            else:
+                target_hover_hitboxes = _evt005_enemy_target_hitboxes(
+                    keyboard_enemy_ids, goblin_base_image
+                )
             hovered_enemy_id = _evt005_hit_test_actor(hover_pos, target_hover_hitboxes)
         target_focus_id = hovered_enemy_id or keyboard_enemy_id
 
@@ -7384,7 +7417,10 @@ def main():
             enemy_turn = battle_engine.current_actor_id == actor_id
             accent = GOLD if selected else ((189, 82, 76) if enemy_turn else (115, 125, 141))
             draw_hud_panel(bar_rect, accent, radius=5)
-            portrait_source = battle_portraits.get("goblin")
+            portrait_source = (
+                barbarian_enemy_image(actor_id) if barbarian_mode
+                else battle_portraits.get("goblin")
+            )
             if portrait_source is not None:
                 enemy_portrait = fit_image(portrait_source, 25, 27)
                 surface.blit(enemy_portrait, (bar_rect.x + 7, bar_rect.y + 8))
@@ -7408,12 +7444,20 @@ def main():
                 ]
                 pygame.draw.polygon(surface, GOLD, marker)
 
-        draw_enemy_healthbar("goblin_1", pygame.Rect(568, 14, 184, 48), "РАЗРУШИТЕЛЬ")
-        draw_enemy_healthbar("goblin_2", pygame.Rect(760, 14, 188, 48), "ПОДДЕРЖКА")
+        if barbarian_mode:
+            if int(getattr(battle_engine, "phase", 1)) == 1:
+                draw_enemy_healthbar("barbarian_destroyer", pygame.Rect(350, 12, 188, 54), "РАЗРУШИТЕЛЬ")
+                draw_enemy_healthbar("barbarian_berserker", pygame.Rect(545, 12, 188, 54), "БЕРСЕРК")
+                draw_enemy_healthbar("undead_khajiit", pygame.Rect(740, 12, 205, 54), "КАДЖИТ")
+            else:
+                draw_enemy_healthbar("barbarian_leader", pygame.Rect(515, 12, 420, 60), "ПРЕДВОДИТЕЛЬ ВАРВАРОВ")
+        else:
+            draw_enemy_healthbar("goblin_1", pygame.Rect(568, 14, 184, 48), "РАЗРУШИТЕЛЬ")
+            draw_enemy_healthbar("goblin_2", pygame.Rect(760, 14, 188, 48), "ПОДДЕРЖКА")
 
         # This keeps HP labels clear of the character sprites.
 
-        if battle_goblin_bark["timer"] > 0.0 and battle_goblin_bark["text"]:
+        if not barbarian_mode and battle_goblin_bark["timer"] > 0.0 and battle_goblin_bark["text"]:
             bark_slots = {"goblin_1": (690, 390), "goblin_2": (845, 390)}
             bark_actor_id = battle_goblin_bark["actor_id"]
             bark_foot = bark_slots.get(bark_actor_id)
