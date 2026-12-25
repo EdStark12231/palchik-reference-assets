@@ -4391,6 +4391,7 @@ def main():
     story_nodes = []
     story_index = 0
     story_elapsed = 0.0
+    story_pause_remaining = None
     story_next_action = None
     story_choice_index = 0
     story_emotion = "base"
@@ -4660,10 +4661,12 @@ def main():
     def start_story_sequence(nodes, next_action, background="kitchen"):
         nonlocal stage, story_nodes, story_index, story_elapsed
         nonlocal story_next_action, story_choice_index, story_emotion
+        nonlocal story_pause_remaining
         nonlocal story_background
         story_nodes = list(nodes)
         story_index = 0
         story_elapsed = 0.0
+        story_pause_remaining = None
         story_next_action = next_action
         story_choice_index = 0
         story_emotion = "base"
@@ -4785,6 +4788,7 @@ def main():
 
     def advance_story_sequence():
         nonlocal story_index, story_elapsed, stage, story_emotion
+        nonlocal story_pause_remaining
         if not story_nodes or story_index >= len(story_nodes):
             return
         node = story_nodes[story_index]
@@ -4798,7 +4802,14 @@ def main():
             story_index += 1
             story_elapsed = 0.0
             return
-        if kind in ("pause", "shake", "fade"):
+        if kind == "pause":
+            # SPACE/CTRL may skip an active pause; otherwise it advances automatically.
+            if story_pause_remaining is not None:
+                story_index += 1
+                story_elapsed = 0.0
+                story_pause_remaining = None
+            return
+        if kind in ("shake", "fade"):
             duration = node.get("duration", 0.75)
             if story_elapsed < duration:
                 story_elapsed = duration
@@ -8834,6 +8845,7 @@ def main():
         nonlocal battle_story_goblins_visible, battle_story_bodies_visible
         nonlocal battle_triggered, story_nodes, story_index, story_elapsed
         nonlocal story_next_action, story_choice_index, story_emotion
+        nonlocal story_pause_remaining
         nonlocal story_background
         nonlocal fast_travel_active, fast_travel_restore_state
 
@@ -8916,6 +8928,7 @@ def main():
         story_nodes = []
         story_index = 0
         story_elapsed = 0.0
+        story_pause_remaining = None
         story_next_action = None
         story_choice_index = 0
         story_emotion = "base"
@@ -9076,7 +9089,24 @@ def main():
                 scene8_enter_next_event()
 
         elif stage == "story_dialogue":
-            story_elapsed += dt
+            if (
+                story_nodes
+                and 0 <= story_index < len(story_nodes)
+                and story_nodes[story_index].get("kind") == "pause"
+            ):
+                if story_pause_remaining is None:
+                    story_pause_remaining = max(
+                        0.0,
+                        float(story_nodes[story_index].get("duration", 0.75)),
+                    )
+                story_pause_remaining = max(0.0, story_pause_remaining - dt)
+                if story_pause_remaining <= 0.0:
+                    story_index += 1
+                    story_elapsed = 0.0
+                    story_pause_remaining = None
+            else:
+                story_pause_remaining = None
+                story_elapsed += dt
 
         elif stage == "battle":
             for hint_mode in tuple(battle_tutorial_hint_timers):
@@ -10573,6 +10603,17 @@ def main():
                     story_room_node = story_nodes[story_index]
                     if story_room_node.get("kind") == "line":
                         story_room_emotion = story_room_node.get("emotion", story_emotion)
+                    elif story_room_node.get("kind") == "pause":
+                        story_room_previous = next(
+                            (
+                                candidate
+                                for candidate in reversed(story_nodes[:story_index])
+                                if candidate.get("kind") == "line"
+                            ),
+                            None,
+                        )
+                        if story_room_previous is not None:
+                            story_room_emotion = story_room_previous.get("emotion", story_emotion)
                 draw_character(frame, emotions.get(story_room_emotion, neutral), END_X, END_Y)
             else:
                 frame.blit(kitchen_room, (0, 0))
@@ -10629,7 +10670,32 @@ def main():
                         label = small_font.render(f"{choice_i + 1}. {option['label']}"[:visible_character_count(f"{choice_i + 1}. {option['label']}", story_elapsed)], True, TEXT_COLOR)
                         frame.blit(label, label.get_rect(midleft=(rect.x + 12, rect.centery)))
                 elif node.get("kind") == "pause":
-                    pass
+                    previous_line = next(
+                        (
+                            candidate
+                            for candidate in reversed(story_nodes[:story_index])
+                            if candidate.get("kind") == "line"
+                        ),
+                        None,
+                    )
+                    if previous_line is not None:
+                        pause_speaker = previous_line.get("speaker", "")
+                        pause_message = previous_line.get("text", "")
+                        draw_dialogue_panel(
+                            frame,
+                            speaker_font,
+                            message_font,
+                            pause_speaker,
+                            pause_message,
+                            text_duration(pause_message) + 1.0,
+                            show_full=True,
+                            allow_continue=False,
+                        )
+                        pause_emotion = previous_line.get("emotion", story_emotion)
+                        if pause_speaker == "\u0414\u0438\u043d\u0430\u0440\u0430" and story_background != "room":
+                            emotion_image = emotions.get(pause_emotion, neutral)
+                            portrait = fit_image(emotion_image, 82, 82)
+                            frame.blit(portrait, (835, 294))
                 elif node.get("kind") == "fade":
                     fade_duration = max(0.05, float(node.get("duration", 0.85)))
                     fade_fraction = min(1.0, max(0.0, story_elapsed / fade_duration))
